@@ -67,6 +67,7 @@ def check_measures(tree: ET.ElementTree) -> list[MeasureCheck]:
         beats, beat_type = 4, 4
         for i, m in enumerate(part.findall("measure")):
             voices: dict[str, Fraction] = collections.Counter()
+            staffs: dict[str, str] = {}
             pitched = 0
             for el in m:
                 if el.tag == "attributes":
@@ -80,12 +81,20 @@ def check_measures(tree: ET.ElementTree) -> list[MeasureCheck]:
                             beats = int(t.findtext("beats").split("+")[0])
                             beat_type = int(t.findtext("beat-type"))
                         except (TypeError, ValueError): pass
+                elif el.tag == "forward":
+                    # An invisible rest: still counts towards its voice's beats.
+                    dur = Fraction(int(float(el.findtext("duration", "0") or 0)), divisions)
+                    v = el.findtext("voice", "1")
+                    voices[v] += dur
+                    staffs.setdefault(v, el.findtext("staff", "1"))
                 elif el.tag == "note":
                     if el.find("pitch") is not None: pitched += 1
                     if el.find("grace") is not None or el.find("chord") is not None or el.find("cue") is not None:
                         continue
                     dur = Fraction(int(float(el.findtext("duration", "0") or 0)), divisions)
-                    voices[el.findtext("voice", "1")] += dur
+                    v = el.findtext("voice", "1")
+                    voices[v] += dur
+                    staffs.setdefault(v, el.findtext("staff", "1"))
             expected = Fraction(beats * 4, beat_type)
             c = checks[i]
             if c is None:
@@ -93,13 +102,18 @@ def check_measures(tree: ET.ElementTree) -> list[MeasureCheck]:
                                              expected, {}, 0)
             c.pitched += pitched
             for v, total in voices.items():
-                c.voice_totals[f"{part.get('id')}:{v}"] = total
+                c.voice_totals[f"{part.get('id')}:{staffs.get(v, '1')}:{v}"] = total
     out = [c for c in checks if c is not None]
     for i, c in enumerate(out):
         edge = i == 0 or i == len(out) - 1 or c.implicit
-        for total in c.voice_totals.values():
-            if total > c.expected or (total < c.expected and not edge):
-                c.rhythm_ok = False
+        # Any voice running past the bar is wrong. A second voice may legitimately cover only
+        # part of the bar, but each staff needs one voice that fills it (except pickup/last bars).
+        by_staff = collections.defaultdict(list)
+        for key, total in c.voice_totals.items():
+            if total > c.expected: c.rhythm_ok = False
+            by_staff[key.rsplit(":", 1)[0]].append(total)
+        if not edge and any(max(ts) < c.expected for ts in by_staff.values()):
+            c.rhythm_ok = False
     return out
 
 
@@ -129,3 +143,127 @@ def to_bytes(tree: ET.ElementTree) -> bytes:
               b'"http://www.musicxml.org/dtds/partwise.dtd">\n')
     tree.write(buf, encoding="utf-8", xml_declaration=False)
     return buf.getvalue()
+
+
+def _time_for(quarters: Fraction) -> tuple[int, int] | None:
+    """A time signature lasting [quarters] quarter notes: x/4 for small whole numbers of
+    beats, compound 9/8 or 12/8 for longer bars of dotted beats, x/8 for odd eighths (7/8)."""
+    eighths = quarters * 2
+    if eighths.denominator != 1 or eighths <= 0: return None
+    e = int(eighths)
+    if quarters.denominator == 1 and quarters <= 5: return int(quarters), 4   # 2/4, 3/4, 5/4
+    if e % 3 == 0 and e >= 9: return e, 8                                   # 9/8, 12/8
+    if quarters.denominator == 1: return int(quarters), 4
+    return e, 8
+
+
+def _set_time(measure: ET.Element, beats: int, beat_type: int):
+    attrs = measure.find("attributes")
+    if attrs is None:
+        attrs = ET.Element("attributes")
+        idx = 0
+        for j, el in enumerate(list(measure)):
+            if el.tag == "print": idx = j + 1
+        measure.insert(idx, attrs)
+    t = attrs.find("time")
+    if t is None:
+        t = ET.Element("time")
+        idx = 0
+        for j, el in enumerate(list(attrs)):
+            if el.tag in ("footnote", "level", "divisions", "key"): idx = j + 1
+        attrs.insert(idx, t)
+    for ch in list(t): t.remove(ch)
+    t.attrib.clear()
+    ET.SubElement(t, "beats").text = str(beats)
+    ET.SubElement(t, "beat-type").text = str(beat_type)
+
+
+def fix_time_signatures(tree: ET.ElementTree, checks: list[MeasureCheck], min_run: int = 3) -> list[str]:
+    """Audiveris sometimes misreads a time signature (12/8 read as 4/4), which makes every
+    bar look wrong. When several bars in a row all fill exactly the same other length, the
+    notes are right and the signature isn't: rewrite it for that run (and restore it after)."""
+    def fill(c: MeasureCheck):
+        if not c.voice_totals: return None
+        by_staff = collections.defaultdict(list)
+        for key, total in c.voice_totals.items():
+            by_staff[key.rsplit(":", 1)[0]].append(total)
+        maxes = {max(v) for v in by_staff.values()}
+        if len(maxes) != 1: return None
+        f = maxes.pop()
+        return f if f > 0 else None
+
+    fills = [fill(c) for c in checks]
+    parts = tree.getroot().findall("part")
+    fixes = []
+    n = len(checks)
+
+    def plausible(f, expected):
+        return f is not None and f != expected and expected / 2 <= f <= expected * 2 and _time_for(f) is not None
+
+    # 1. A whole stretch under one signature where most bars agree on another length:
+    #    the signature itself was misread (the odd bar that disagrees is a real error).
+    runs = []
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and checks[j + 1].expected == checks[i].expected:
+            j += 1
+        runs.append((i, j))
+        i = j + 1
+    whole = set()
+    for i, j in runs:
+        counts = collections.Counter(f for f in fills[i:j + 1] if f is not None)
+        if not counts: continue
+        f, k = counts.most_common(1)[0]
+        if j - i + 1 >= min_run and k >= 0.5 * (j - i + 1) and plausible(f, checks[i].expected):
+            whole.add((i, j, f))
+    # 2. Shorter runs of identical bars inside a stretch (a 9/8 passage in a 4/4 piece).
+    segments = [(i, j, f) for i, j, f in whole]
+    covered = {k for i, j, _ in whole for k in range(i, j + 1)}
+    i = 0
+    while i < n:
+        f = fills[i]
+        if i in covered or not plausible(f, checks[i].expected):
+            i += 1; continue
+        j = i
+        while j + 1 < n and j + 1 not in covered and fills[j + 1] == f and checks[j + 1].expected == checks[i].expected:
+            j += 1
+        if j - i + 1 >= min_run: segments.append((i, j, f))
+        i = j + 1
+    for i, j, f in sorted(segments):
+        sig = _time_for(f)
+        orig = _time_for(checks[i].expected)
+        if sig:
+            for part in parts:
+                ms = part.findall("measure")
+                if i < len(ms): _set_time(ms[i], *sig)
+                after = j + 1
+                if orig and after < len(ms) and after < n and checks[after].expected == checks[i].expected:
+                    has_time = ms[after].find("attributes/time") is not None
+                    if not has_time: _set_time(ms[after], *orig)
+            fixes.append(f"bars {checks[i].number}-{checks[j].number}: time signature read as "
+                         f"{checks[i].expected} quarters, notes fill {sig[0]}/{sig[1]}")
+    return fixes
+
+
+def has_tempo(tree: ET.ElementTree) -> bool:
+    root = tree.getroot()
+    return any(s.get("tempo") for s in root.iter("sound")) or next(root.iter("metronome"), None) is not None
+
+
+def set_start_tempo(tree: ET.ElementTree, qpm: float):
+    """Adds the opening tempo (quarter notes per minute) to the first measure."""
+    part = tree.getroot().find("part")
+    m = part.find("measure") if part is not None else None
+    if m is None: return
+    d = ET.Element("direction", {"placement": "above"})
+    dt = ET.SubElement(d, "direction-type")
+    met = ET.SubElement(dt, "metronome")
+    ET.SubElement(met, "beat-unit").text = "quarter"
+    ET.SubElement(met, "per-minute").text = f"{qpm:g}"
+    ET.SubElement(d, "sound", {"tempo": f"{qpm:g}"})
+    idx = 0
+    for j, el in enumerate(list(m)):
+        if el.tag in ("print", "attributes"): idx = j + 1
+        else: break
+    m.insert(idx, d)

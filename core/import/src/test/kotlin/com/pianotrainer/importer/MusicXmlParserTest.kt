@@ -197,4 +197,15 @@ class MusicXmlParserTest {
         assertEquals(SourceFormat.MXL, SongImporter.detect("x.mxl", bytes))
         assertEquals(69, SongImporter.import("x.mxl", bytes).notes.single().pitch)
     }
+
+    @Test fun omrConfidenceIsReadPerMeasure() {
+        val conf = { c: String -> """<direction><direction-type><other-direction print-object="no">omr-confidence $c</other-direction></direction-type></direction>""" }
+        val song = parse(score("""
+            <measure number="1"><!--attrs-->${conf("0.42")}${n("C", 4, 16)}</measure>
+            <measure number="2">${n("D", 4, 16)}</measure>
+        """))
+        assertEquals(0.42f, song.measures[0].confidence!!, 1e-4f)
+        assertEquals(null, song.measures[1].confidence)
+        assertEquals(2, song.notes.size)
+    }
 }

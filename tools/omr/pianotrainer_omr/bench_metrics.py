@@ -24,7 +24,7 @@ def font_family(font):
     f = font.lower()
     if "text" in f or "special" in f or "script" in f: return None
     if "mscore" in f: return "mscore"
-    if "opus" in f: return "opus"
+    if "opus" in f or "maestro" in f: return "opus"  # Finale's Maestro shares Opus's layout
     if "inkpen" in f: return "inkpen"
     if any(k in f for k in ("leland", "bravura", "petaluma", "emmentaler", "finale")): return "smufl"
     return None

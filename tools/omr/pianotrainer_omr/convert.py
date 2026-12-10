@@ -25,8 +25,9 @@ import pymupdf
 
 from . import __version__
 from .omrfile import read_omr, Sheet, system_for_y
-from .score import read_mxl_bytes, merge_movements, check_measures, add_confidence, to_bytes
-from .vector import pdf_page_noteheads, page_is_raster
+from .score import (read_mxl_bytes, merge_movements, check_measures, add_confidence, to_bytes,
+                    fix_time_signatures, has_tempo, set_start_tempo)
+from .vector import pdf_page_noteheads, page_is_raster, pdf_start_tempo
 
 LOW = 0.75   # the app highlights measures below this
 HIGH = 0.9
@@ -134,6 +135,28 @@ def _beats(fr) -> str:
     return f"{q:g}"
 
 
+def calibrate_glyphs(glyphs, sx, sy, sheet):
+    """PDF glyph positions -> page pixels. Music fonts differ in where a notehead's origin
+    sits (Opus/Inkpen vs SMuFL), so measure the typical offset between printed heads and
+    the heads Audiveris found on this page, and remove it before matching."""
+    pts = [(gx * sx, gy * sy) for gx, gy in glyphs]
+    if not sheet.heads: return pts
+    il = sheet.interline
+    dxs, dys = [], []
+    for x, y in pts:
+        best = None
+        for h in sheet.heads:
+            dx, dy = h.cx - x, h.cy - y
+            if abs(dx) <= 1.5 * il and abs(dy) <= 1.5 * il:
+                d = dx * dx + dy * dy
+                if best is None or d < best[0]: best = (d, dx, dy)
+        if best: dxs.append(best[1]); dys.append(best[2])
+    if len(dxs) < 10: return pts
+    dxs.sort(); dys.sort()
+    mx, my = dxs[len(dxs) // 2], dys[len(dys) // 2]
+    return [(x + mx, y + my) for x, y in pts]
+
+
 def match_heads(points, heads, interline) -> int:
     """How many printed noteheads have a detected head on the same spot. A head half a
     staff space off is a different pitch, so the vertical tolerance is tight."""
@@ -201,6 +224,9 @@ def build_layout(sheets: list[Sheet], pdf_path: str, checks, input_is_original: 
             glyphs = None
         sx = sheet.width / pw if glyphs is not None else 1
         sy = sheet.height / ph if glyphs is not None else 1
+        if glyphs is not None:
+            glyphs = calibrate_glyphs(glyphs, sx, sy, sheet)
+            sx = sy = 1.0
         for system in sheet.systems:
             staff_ids = {s.id for s in system.staves}
             for stack in system.stacks:
@@ -241,15 +267,10 @@ def build_layout(sheets: list[Sheet], pdf_path: str, checks, input_is_original: 
 # ---------------------------------------------------------------- package
 
 def title_for(pdf_path: str) -> str:
-    try:
-        t = (pymupdf.open(pdf_path).metadata or {}).get("title") or ""
-    except Exception:
-        t = ""
+    """The file name is the most reliable title: PDF metadata titles are often leftovers
+    ("score-3ff95...", "Blackmill---One.mp3") from whatever made the file."""
     stem = os.path.splitext(os.path.basename(pdf_path))[0]
-    t = t.strip()
-    if not t or t.lower() in ("untitled", "score", "title") or t.lower().endswith((".mscz", ".sib", ".pdf")):
-        t = stem
-    return re.sub(r"\s+", " ", t.replace("_", " ")).strip()
+    return re.sub(r"\s+", " ", stem.replace("_", " ")).strip() or "Untitled"
 
 
 def convert(pdf_path: str, out_path: str | None = None, audiveris: str | None = None, log=print) -> tuple[str, dict]:
@@ -284,9 +305,19 @@ def convert(pdf_path: str, out_path: str | None = None, audiveris: str | None = 
         trees = [read_mxl_bytes(open(p, "rb").read()) for p in mxls]
         tree = merge_movements(trees) if len(trees) > 1 else trees[0]
         checks = check_measures(tree)
+        time_fixes = fix_time_signatures(tree, checks)
+        if time_fixes:
+            for f in time_fixes: log(f"  fixed {f}")
+            checks = check_measures(tree)
         sheets = read_omr(omr_path)
         layout = build_layout(sheets, safe, checks, input_is_original=(prepared == safe))
         add_confidence(tree, [m.confidence for m in layout])
+        tempo = None
+        if not has_tempo(tree):
+            tempo = pdf_start_tempo(pymupdf.open(pdf_path))
+            if tempo:
+                set_start_tempo(tree, round(tempo, 1))
+                log(f"  tempo from the PDF: {tempo:g} quarter notes per minute")
         # The work title in the MusicXML is usually empty or "Untitled" from OMR.
         root = tree.getroot()
         work_el = root.find("work")
@@ -308,6 +339,8 @@ def convert(pdf_path: str, out_path: str | None = None, audiveris: str | None = 
             "notesPrinted": (sum(m.printed for m in layout) if all(m.printed is not None for m in layout) else None),
             "rhythmOk": sum(1 for m in layout if m.rhythm_ok),
             "verifiedAgainstPdf": all(m.printed is not None for m in layout),
+            "timeSignatureFixes": time_fixes,
+            "startTempo": tempo,
         }
         doc = {
             "format": "pianotrainer-omr",
