@@ -1,0 +1,54 @@
+package com.pianotrainer.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableStateOf
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.pianotrainer.app.ui.library.LibraryScreen
+import com.pianotrainer.app.ui.song.SongScreen
+import com.pianotrainer.app.ui.theme.PianoTheme
+
+class MainActivity : ComponentActivity() {
+    /** A file shared to the app with "Open with", waiting to be imported by the library screen. */
+    private val pendingImport = mutableStateOf<Uri?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        handleIntent(intent)
+        setContent {
+            PianoTheme {
+                val nav = rememberNavController()
+                NavHost(navController = nav, startDestination = "library") {
+                    composable("library") {
+                        LibraryScreen(
+                            pendingImport = pendingImport.value,
+                            onPendingImportHandled = { pendingImport.value = null },
+                            onOpenSong = { id -> nav.navigate("song/$id") },
+                        )
+                    }
+                    composable("song/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        SongScreen(songId = entry.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) intent.data?.let { pendingImport.value = it }
+    }
+}

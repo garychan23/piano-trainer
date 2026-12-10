@@ -1,0 +1,189 @@
+package com.pianotrainer.app.ui.song
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.sp
+import com.pianotrainer.app.ui.theme.PianoColors
+import com.pianotrainer.game.KeyboardLayout
+import com.pianotrainer.game.Timeline
+import com.pianotrainer.model.Hand
+import com.pianotrainer.model.Pitch
+import com.pianotrainer.playback.Player
+
+/**
+ * Falling-notes view. Drawn entirely in the draw phase: a frame clock bumps a single
+ * state that only the Canvas reads, so each frame redraws without recomposing anything.
+ */
+@Composable
+fun FallingNotesView(
+    timeline: Timeline,
+    keyboard: KeyboardLayout,
+    player: Player,
+    modifier: Modifier = Modifier,
+    /** How much song time is visible above the keyboard. */
+    lookAheadMs: Double = 2500.0,
+) {
+    var frame by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameNanos { frame = it }
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = remember { TextStyle(color = Color(0xFF8A93A8), fontSize = 11.sp) }
+    val keyLabelStyle = remember { TextStyle(color = Color(0xFF6B7280), fontSize = 10.sp) }
+    val activeKeys = remember { HashMap<Int, Hand>() }
+
+    Canvas(
+        modifier.pointerInput(keyboard) {
+            // Tap the on-screen keys to hear a pitch.
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val kbTop = size.height * (1f - KEYBOARD_FRACTION)
+                if (down.position.y < kbTop) return@awaitEachGesture
+                val inBlackZone = down.position.y < kbTop + size.height * KEYBOARD_FRACTION * BLACK_KEY_HEIGHT
+                val pitch = keyboard.pitchAt(down.position.x / size.width, inBlackZone) ?: return@awaitEachGesture
+                player.previewNoteOn(pitch)
+                waitForUpOrCancellation()
+                player.previewNoteOff(pitch)
+            }
+        },
+    ) {
+        @Suppress("UNUSED_EXPRESSION") frame // subscribe this draw pass to the frame clock
+
+        val now = player.positionMs() - player.outputLatencyMs()
+        val w = size.width
+        val kbHeight = size.height * KEYBOARD_FRACTION
+        val kbTop = size.height - kbHeight
+        val pxPerMs = (kbTop / lookAheadMs).toFloat()
+        fun yOf(t: Double) = kbTop - ((t - now) * pxPerMs).toFloat()
+
+        drawRect(PianoColors.Background)
+        drawLanes(keyboard, kbTop)
+
+        clipRect(bottom = kbTop) {
+            // Bar lines with measure numbers.
+            val firstMeasure = timeline.measureIndexAt(now)
+            var mi = firstMeasure
+            while (mi < timeline.measureStartMs.size) {
+                val t = timeline.measureStartMs[mi]
+                if (t > now + lookAheadMs) break
+                val y = yOf(t)
+                drawLine(PianoColors.BarLine, Offset(0f, y), Offset(w, y), strokeWidth = 1.5f)
+                drawText(textMeasurer, timeline.song.measures[mi].number, Offset(6f, y - 16f), labelStyle)
+                mi++
+            }
+
+            // Notes.
+            activeKeys.clear()
+            var i = timeline.firstNoteStartingAtOrAfter(now - timeline.maxNoteMs)
+            val notes = timeline.notes
+            val radius = CornerRadius(6f, 6f)
+            while (i < notes.size) {
+                val n = notes[i++]
+                if (n.startMs > now + lookAheadMs) break
+                if (n.endMs < now) continue
+                if (n.pitch !in keyboard) continue
+                val black = Pitch.isBlackKey(n.pitch)
+                val active = n.startMs <= now && now < n.endMs
+                if (active) activeKeys[n.pitch] = n.hand
+                val x = keyboard.keyLeft(n.pitch) * w
+                val kw = keyboard.keyWidth(n.pitch) * w
+                val top = yOf(n.endMs)
+                val bottom = yOf(n.startMs)
+                val base = when (n.hand) {
+                    Hand.RIGHT -> if (black) PianoColors.RightHandDark else PianoColors.RightHand
+                    Hand.LEFT -> if (black) PianoColors.LeftHandDark else PianoColors.LeftHand
+                }
+                val color = if (active) lerpWhite(base, 0.35f) else base
+                drawRoundRect(color, Offset(x + 2f, top), Size(kw - 4f, (bottom - top).coerceAtLeast(6f)), radius)
+            }
+        }
+
+        // Hit line glow.
+        drawRect(
+            Brush.verticalGradient(listOf(Color.Transparent, PianoColors.HitLine.copy(alpha = 0.35f)), startY = kbTop - 24f, endY = kbTop),
+            topLeft = Offset(0f, kbTop - 24f), size = Size(w, 24f),
+        )
+        drawKeyboard(keyboard, kbTop, kbHeight, activeKeys, textMeasurer, keyLabelStyle)
+    }
+}
+
+const val KEYBOARD_FRACTION = 0.22f
+private const val BLACK_KEY_HEIGHT = 0.62f
+
+private fun DrawScope.drawLanes(kb: KeyboardLayout, kbTop: Float) {
+    val w = size.width
+    for (p in kb.lowest..kb.highest) {
+        if (Pitch.isBlackKey(p)) {
+            drawRect(PianoColors.Lane, Offset(kb.keyLeft(p) * w, 0f), Size(kb.keyWidth(p) * w, kbTop))
+        }
+        if (p % 12 == 0 || p % 12 == 5) { // C and F boundaries
+            val x = kb.keyLeft(p) * w
+            drawLine(Color(0xFF242B3B), Offset(x, 0f), Offset(x, kbTop), strokeWidth = if (p % 12 == 0) 2f else 1f)
+        }
+    }
+}
+
+private fun DrawScope.drawKeyboard(
+    kb: KeyboardLayout,
+    top: Float,
+    height: Float,
+    active: Map<Int, Hand>,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer,
+    labelStyle: TextStyle,
+) {
+    val w = size.width
+    drawRect(Color.Black, Offset(0f, top), Size(w, height))
+    for (p in kb.lowest..kb.highest) {
+        if (Pitch.isBlackKey(p)) continue
+        val x = kb.keyLeft(p) * w
+        val kw = kb.keyWidth(p) * w
+        val color = when (active[p]) {
+            Hand.RIGHT -> PianoColors.RightHand
+            Hand.LEFT -> PianoColors.LeftHand
+            null -> PianoColors.WhiteKey
+        }
+        drawRoundRect(color, Offset(x + 1f, top + 2f), Size(kw - 2f, height - 3f), CornerRadius(4f, 4f))
+        if (p % 12 == 0) {
+            val label = textMeasurer.measure(Pitch.name(p), labelStyle)
+            drawText(label, topLeft = Offset(x + (kw - label.size.width) / 2f, top + height - label.size.height - 4f))
+        }
+    }
+    val bh = height * BLACK_KEY_HEIGHT
+    for (p in kb.lowest..kb.highest) {
+        if (!Pitch.isBlackKey(p)) continue
+        val color = when (active[p]) {
+            Hand.RIGHT -> PianoColors.RightHandDark
+            Hand.LEFT -> PianoColors.LeftHandDark
+            null -> PianoColors.BlackKey
+        }
+        drawRoundRect(color, Offset(kb.keyLeft(p) * w, top), Size(kb.keyWidth(p) * w, bh), CornerRadius(3f, 3f))
+    }
+}
+
+private fun lerpWhite(c: Color, t: Float) = Color(
+    red = c.red + (1f - c.red) * t,
+    green = c.green + (1f - c.green) * t,
+    blue = c.blue + (1f - c.blue) * t,
+    alpha = 1f,
+)

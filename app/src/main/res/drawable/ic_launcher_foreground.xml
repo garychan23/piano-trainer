@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- falling notes -->
+    <path android:fillColor="#4FC3F7" android:pathData="M38,26h8v22h-8z" />
+    <path android:fillColor="#FFB74D" android:pathData="M58,34h8v14h-8z" />
+    <!-- keys -->
+    <path android:fillColor="#FFFFFF" android:pathData="M30,52h11v28h-11zM43,52h11v28h-11zM56,52h11v28h-11zM69,52h11v28h-11z" />
+    <path android:fillColor="#1B1F2A" android:pathData="M38,52h7v17h-7zM51,52h7v17h-7zM64,52h7v17h-7z" />
+</vector>
