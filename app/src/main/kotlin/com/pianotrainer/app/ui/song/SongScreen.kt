@@ -24,6 +24,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Switch
+import com.pianotrainer.playback.Player
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -106,6 +109,9 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
     val summary by vm.summary.collectAsStateWithLifecycle()
     val midiState by vm.midiState.collectAsStateWithLifecycle()
     var showLoopDialog by remember { mutableStateOf(false) }
+    var showOptions by remember { mutableStateOf(false) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val canSendToPiano by vm.canSendToPiano.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) { vm.ensureLoaded() }
 
@@ -182,6 +188,9 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
             IconToggleButton(checked = transport.loop != null, onCheckedChange = { showLoopDialog = true }) {
                 Icon(Icons.Default.Repeat, "Loop", tint = if (transport.loop != null) PianoColors.RightHand else MaterialTheme.colorScheme.onSurface)
             }
+            IconButton(onClick = { showOptions = true }) {
+                Icon(Icons.Default.Tune, "Practice options", tint = if (settings.waitMode || (settings.soundOnPiano && canSendToPiano)) PianoColors.RightHand else MaterialTheme.colorScheme.onSurface)
+            }
             IconButton(onClick = { player.pause(); onOpenSettings() }) {
                 Icon(
                     Icons.Default.Piano, "Piano connection",
@@ -216,7 +225,7 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
             FallingNotesView(timeline, s.keyboard, player, Modifier.fillMaxSize(), session = session)
-            if (mode == Mode.PLAY) GameHud(session, midiState, onOpenSettings, Modifier.align(Alignment.TopEnd).padding(12.dp))
+            if (mode == Mode.PLAY) GameHud(session, midiState, player, settings.waitMode, onOpenSettings, Modifier.align(Alignment.TopEnd).padding(12.dp))
         }
     }
 
@@ -249,11 +258,46 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
         )
     }
 
-    summary?.let { SummaryDialog(it, onPlayAgain = { vm.startGame() }, onClose = { vm.dismissSummary() }) }
+    summary?.let { SummaryDialog(it, vm.summaryWasWaitMode, onPlayAgain = { vm.startGame() }, onClose = { vm.dismissSummary() }) }
+
+    if (showOptions) {
+        AlertDialog(
+            onDismissRequest = { showOptions = false },
+            title = { Text("Practice options") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OptionRow("Wait mode", "In Play, the song holds at each note until you play it.", settings.waitMode) { on ->
+                        vm.updateSettings { it.copy(waitMode = on) }
+                    }
+                    OptionRow("Count-in", "One bar of clicks before the song starts in Play.", settings.countIn) { on ->
+                        vm.updateSettings { it.copy(countIn = on) }
+                    }
+                    OptionRow(
+                        "Play through the piano",
+                        if (canSendToPiano) "The FP-90X plays the song through its own speakers instead of the phone."
+                        else "Connect the FP-90X to use its own sound.",
+                        settings.soundOnPiano && canSendToPiano, enabled = canSendToPiano,
+                    ) { on -> vm.updateSettings { it.copy(soundOnPiano = on) } }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showOptions = false }) { Text("Done") } },
+        )
+    }
 }
 
 @Composable
-private fun GameHud(session: GameSession?, midiState: InputState, onOpenSettings: () -> Unit, modifier: Modifier) {
+private fun OptionRow(title: String, detail: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@Composable
+private fun GameHud(session: GameSession?, midiState: InputState, player: Player, waitMode: Boolean, onOpenSettings: () -> Unit, modifier: Modifier) {
     Column(modifier.background(Color(0xAA000000), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.End) {
         if (midiState !is InputState.Connected) {
             Text(
@@ -266,9 +310,15 @@ private fun GameHud(session: GameSession?, midiState: InputState, onOpenSettings
             )
             TextButton(onClick = onOpenSettings) { Text("Connect piano") }
         }
+        if (waitMode) Text("Wait mode", style = MaterialTheme.typography.labelSmall, color = PianoColors.RightHand)
         if (session == null) {
             Text("Press ▶ to start", style = MaterialTheme.typography.labelLarge)
         } else {
+            if (waitMode) {
+                var waiting by remember { mutableStateOf(false) }
+                LaunchedEffect(player) { while (true) { waiting = player.isWaiting(); delay(100) } }
+                if (waiting) Text("Your turn: play the lit keys", color = PianoColors.Good, style = MaterialTheme.typography.labelMedium)
+            }
             val stats by session.stats.collectAsStateWithLifecycle()
             Text("${stats.accuracy.roundToInt()}%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text("Combo ${stats.combo}", style = MaterialTheme.typography.labelLarge, color = if (stats.combo >= 10) PianoColors.Perfect else Color.White)
@@ -279,16 +329,27 @@ private fun GameHud(session: GameSession?, midiState: InputState, onOpenSettings
 }
 
 @Composable
-private fun SummaryDialog(summary: SongSummary, onPlayAgain: () -> Unit, onClose: () -> Unit) {
+private fun SummaryDialog(summary: SongSummary, waitMode: Boolean, onPlayAgain: () -> Unit, onClose: () -> Unit) {
     val st = summary.stats
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("${st.accuracy.roundToInt()}% accuracy") },
+        title = {
+            Text(
+                if (waitMode) {
+                    val total = st.judged + st.extra
+                    "${if (total == 0) 100 else (st.judged * 100 / total)}% right notes"
+                } else "${st.accuracy.roundToInt()}% accuracy",
+            )
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("${st.perfect} perfect, ${st.good} good, ${st.miss} missed of ${st.totalNotes} notes. Best combo ${st.maxCombo}.")
-                if (st.extra > 0) Text("${st.extra} extra or wrong notes.")
-                summary.meanOffsetMs?.let { m ->
+                if (waitMode) {
+                    Text("Wait mode: you played all ${st.judged} notes with ${st.extra} wrong key${if (st.extra == 1) "" else "s"} along the way. Timing isn't scored in wait mode, and it doesn't set a best score.")
+                } else {
+                    Text("${st.perfect} perfect, ${st.good} good, ${st.miss} missed of ${st.totalNotes} notes. Best combo ${st.maxCombo}.")
+                    if (st.extra > 0) Text("${st.extra} extra or wrong notes.")
+                }
+                if (!waitMode) summary.meanOffsetMs?.let { m ->
                     val spread = summary.offsetStdDevMs?.roundToInt() ?: 0
                     Text(
                         when {

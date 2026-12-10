@@ -45,6 +45,19 @@ class SongViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _summary = MutableStateFlow<SongSummary?>(null)
     val summary: StateFlow<SongSummary?> = _summary.asStateFlow()
+    /** The finished run used wait mode (timing isn't meaningful then). */
+    var summaryWasWaitMode = false
+        private set
+
+    val settings = pianoApp.settings.settings
+    val canSendToPiano = pianoApp.midi.canSendToPiano
+
+    fun updateSettings(block: (com.pianotrainer.app.data.AppSettings) -> com.pianotrainer.app.data.AppSettings) {
+        val before = settings.value
+        pianoApp.settings.update(block)
+        // Wait mode is part of a run, so changing it starts the run again.
+        if (_session.value != null && before.waitMode != settings.value.waitMode) startGame()
+    }
 
     private var songId: Long = -1
     private var player: Player? = null
@@ -93,6 +106,7 @@ class SongViewModel(app: Application) : AndroidViewModel(app) {
         val p = player ?: return
         p.pause()
         _mode.value = m
+        _session.value?.end()
         _session.value = null
         applyHandMutes()
     }
@@ -121,11 +135,13 @@ class SongViewModel(app: Application) : AndroidViewModel(app) {
         val start = p.state.value.loop?.let { r.timeline.measureStartMs[it.first] } ?: 0.0
         fullRun = p.state.value.loop == null
         val leadIn = LEAD_IN_MS * p.state.value.speed
+        val s = pianoApp.settings.settings.value
         _summary.value = null
-        _session.value = GameSession(r.timeline, p, pianoApp.settings.settings.value.scoring, _playHands.value)
+        _session.value?.end()
+        _session.value = GameSession(r.timeline, p, s.scoring, _playHands.value, waitMode = s.waitMode)
+        if (s.waitMode) fullRun = false
         applyHandMutes()
-        p.seek(start - leadIn)
-        p.play()
+        p.playFrom(start, countInBars = if (s.countIn) 1 else 0, leadInMs = leadIn)
     }
 
     /** Called by the screen when playback stops at the end of the song. */
@@ -133,6 +149,8 @@ class SongViewModel(app: Application) : AndroidViewModel(app) {
         val s = _session.value ?: return
         s.engine.advance(Double.MAX_VALUE)
         val summary = s.engine.summary()
+        summaryWasWaitMode = s.waitMode
+        s.end()
         _summary.value = summary
         if (fullRun && summary.stats.judged > 0) {
             val score = summary.stats.accuracy.roundToInt()
@@ -150,6 +168,7 @@ class SongViewModel(app: Application) : AndroidViewModel(app) {
     fun onLoopChanged() { fullRun = false }
 
     override fun onCleared() {
+        _session.value?.end()
         player?.pause()
         player?.setMuted(Hand.RIGHT, false)
         player?.setMuted(Hand.LEFT, false)

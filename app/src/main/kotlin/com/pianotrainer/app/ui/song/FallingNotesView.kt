@@ -57,6 +57,7 @@ fun FallingNotesView(
     val keyLabelStyle = remember { TextStyle(color = Color(0xFF6B7280), fontSize = 10.sp) }
     val activeKeys = remember { HashMap<Int, Hand>() }
     val popupStyle = remember { TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+    val countStyle = remember { TextStyle(fontSize = 72.sp, fontWeight = FontWeight.Bold, color = Color(0xCCFFFFFF)) }
 
     Canvas(
         modifier.pointerInput(keyboard) {
@@ -142,6 +143,15 @@ fun FallingNotesView(
             topLeft = Offset(0f, kbTop - 24f), size = Size(w, 24f),
         )
         drawKeyboard(keyboard, kbTop, kbHeight, activeKeys, textMeasurer, keyLabelStyle, session?.pressedKeys)
+
+        // Count-in: big beat numbers until the song starts.
+        player.countIn?.let { c ->
+            if (now < c.startMs && now > c.startMs - c.beats * c.beatMs - 200) {
+                val beatsLeft = kotlin.math.ceil((c.startMs - now) / c.beatMs).toInt().coerceIn(1, c.beats)
+                val label = textMeasurer.measure("${c.beats - beatsLeft + 1}", countStyle)
+                drawText(label, topLeft = Offset((w - label.size.width) / 2f, (kbTop - label.size.height) / 2f))
+            }
+        }
 
         // Judgement popup just above the hit line, fading out over 600 ms.
         session?.engine?.let { e ->

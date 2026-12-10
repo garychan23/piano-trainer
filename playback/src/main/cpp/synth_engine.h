@@ -76,6 +76,15 @@ public:
     void setMetronome(bool on) { metronome_.store(on); }
     void setLoop(double startMs, double endMs) { loopStart_.store(startMs); loopEnd_.store(endMs); }
     void setVolume(float v) { volume_.store(v); }
+    /** Wait mode: the song clock won't pass this point until it is moved (use a huge value to disable). */
+    void setWaitGate(double ms) { waitGate_.store(ms); }
+    /** When true, song notes are not rendered (the piano plays them over MIDI); clicks still are. */
+    void setSongMuted(bool m) { songMuted_.store(m); }
+    /**
+     * Count-in clicks to play before [startMs]. Song events earlier than startMs are skipped while
+     * the count-in is active, so starting mid-song doesn't replay the bar before it.
+     */
+    void setCountIn(std::vector<double>&& clickTimes, std::vector<uint8_t>&& accents, double startMs);
 
     void liveNoteOn(int channel, int key, int velocity);
     void liveNoteOff(int channel, int key);
@@ -122,6 +131,12 @@ private:
     std::atomic<double> loopEnd_{-1.0};
     std::atomic<float> volume_{1.0f};
     CommandQueue live_;
+    std::atomic<double> waitGate_{1.0e18};
+    std::atomic<bool> songMuted_{false};
+    std::vector<double> countIn_;
+    std::vector<uint8_t> countInAccent_;
+    size_t countInCursor_ = 0;
+    double silenceUntil_ = -1.0e18;
 };
 
 }  // namespace piano

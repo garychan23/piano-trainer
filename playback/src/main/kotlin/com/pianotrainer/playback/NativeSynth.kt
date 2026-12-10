@@ -20,6 +20,9 @@ internal class NativeSynth private constructor(private var handle: Long) {
     fun isPlaying(): Boolean = nativeIsPlaying(handle)
     fun outputLatencyMs(): Double = nativeOutputLatency(handle)
     fun clock(out: DoubleArray) = nativeClock(handle, out)
+    fun setWaitGate(ms: Double) = nativeSetWaitGate(handle, ms)
+    fun setSongMuted(muted: Boolean) = nativeSetSongMuted(handle, muted)
+    fun setCountIn(times: DoubleArray, accents: BooleanArray, startMs: Double) = nativeSetCountIn(handle, times, accents, startMs)
 
     fun release() {
         if (handle != 0L) {
@@ -44,6 +47,9 @@ internal class NativeSynth private constructor(private var handle: Long) {
     private external fun nativeIsPlaying(h: Long): Boolean
     private external fun nativeOutputLatency(h: Long): Double
     private external fun nativeClock(h: Long, out: DoubleArray)
+    private external fun nativeSetWaitGate(h: Long, ms: Double)
+    private external fun nativeSetSongMuted(h: Long, m: Boolean)
+    private external fun nativeSetCountIn(h: Long, times: DoubleArray, accents: BooleanArray, startMs: Double)
 
     companion object {
         init {

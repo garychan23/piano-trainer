@@ -57,4 +57,19 @@ JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeClock(JN
     env->SetDoubleArrayRegion(out, 0, 4, v);
 }
 
+JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeSetWaitGate(JNIEnv*, jobject, jlong h, jdouble ms) { engine(h)->setWaitGate(ms); }
+JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeSetSongMuted(JNIEnv*, jobject, jlong h, jboolean m) { engine(h)->setSongMuted(m); }
+
+JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeSetCountIn(JNIEnv* env, jobject, jlong h,
+                                                                                 jdoubleArray times, jbooleanArray accents, jdouble startMs) {
+    const jsize n = env->GetArrayLength(times);
+    std::vector<double> t(n);
+    std::vector<uint8_t> a(n);
+    env->GetDoubleArrayRegion(times, 0, n, t.data());
+    std::vector<jboolean> ab(n);
+    env->GetBooleanArrayRegion(accents, 0, n, ab.data());
+    for (jsize i = 0; i < n; ++i) a[i] = ab[i] ? 1 : 0;
+    engine(h)->setCountIn(std::move(t), std::move(a), startMs);
+}
+
 }  // extern "C"

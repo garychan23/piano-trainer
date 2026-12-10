@@ -1,4 +1,4 @@
-# Piano Trainer (milestone 2)
+# Piano Trainer (milestone 3)
 
 Android app (Kotlin, Jetpack Compose, min SDK 26) that turns sheet music into a falling-notes
 practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-notes view and playback.
@@ -32,6 +32,17 @@ practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-n
 - Timing uses the audio clock: the native engine publishes (song position, CLOCK_MONOTONIC time) for each
   audio buffer, so MIDI timestamps map onto the song timeline exactly.
 - Test harness: `PerformanceReplay` feeds recorded MIDI performances through the same byte parser and scorer.
+
+## What milestone 3 adds
+- **Practice options** (sliders icon on the song screen):
+  - **Wait mode**: in Play, the song clock stops at each note until you play it (the gate lives in the
+    native audio callback, so the accompaniment waits too). Timing isn't scored; wrong keys are counted.
+  - **Count-in**: one bar of clicks at the tempo and meter of the bar you start from, with the beats
+    counted on screen. Starting mid-song (loop) doesn't replay the bar before it.
+  - **Play through the piano**: when the FP-90X is connected, the song's notes are sent to it over MIDI
+    and it plays them on its own sound engine; the phone keeps the metronome only.
+- Hand practice: in Play, "You play R / L" makes the app play the other hand (through the phone or piano).
+- Native sequencer host test: `playback/src/test/native/run.sh` (stub Oboe, real TinySoundFont).
 
 ## Project layout
 | Module | What it holds |

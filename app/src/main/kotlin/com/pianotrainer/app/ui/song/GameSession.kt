@@ -21,6 +21,8 @@ class GameSession(
     private val player: Player,
     config: ScoringConfig,
     val hands: Set<Hand>,
+    /** Wait mode: the song holds at each note until you play it. */
+    val waitMode: Boolean = false,
 ) {
     val engine = ScoringEngine(timeline, config, hands)
 
@@ -31,6 +33,8 @@ class GameSession(
     val stats: StateFlow<ScoreStats> = _stats.asStateFlow()
 
     private var lastNowMs = Double.NaN
+    /** First scored note not yet played (wait mode). */
+    private var pendingCursor = 0
 
     fun onInput(ev: NoteEvent) {
         when (ev) {
@@ -40,6 +44,7 @@ class GameSession(
                     val songMs = player.heardSongMsAt(ev.timeNanos)
                     engine.onNoteOn(ev.pitch, ev.velocity, songMs)
                     publish()
+                    if (waitMode) updateGate() // release the gate straight away, not on the next frame
                 }
             }
             is NoteEvent.Off -> pressedKeys -= ev.pitch
@@ -50,13 +55,25 @@ class GameSession(
     /** Called every frame: expire missed notes, and start over if the song jumped back (loop or seek). */
     fun onFrame() {
         val now = player.heardNowMs()
-        if (!lastNowMs.isNaN() && now < lastNowMs - 250.0) engine.resetFrom(now)
+        if (!lastNowMs.isNaN() && now < lastNowMs - 250.0) { engine.resetFrom(now); pendingCursor = 0 }
         lastNowMs = now
         if (engine.advance(now) > 0) publish()
+        if (waitMode) updateGate()
     }
+
+    /** Hold the clock at the next note you haven't played yet. */
+    private fun updateGate() {
+        val notes = timeline.notes
+        while (pendingCursor < notes.size && (!engine.isScored(pendingCursor) || engine.judgements[pendingCursor] >= 0)) pendingCursor++
+        val gate = if (pendingCursor < notes.size) notes[pendingCursor].startMs else null
+        if (gate != player.waitGateMs.takeIf { it.isFinite() }) player.setWaitGate(gate)
+    }
+
+    fun end() { if (waitMode) player.setWaitGate(null) }
 
     fun restart(fromMs: Double) {
         engine.resetFrom(fromMs)
+        pendingCursor = 0
         lastNowMs = Double.NaN
         publish()
     }

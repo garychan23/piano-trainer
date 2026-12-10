@@ -97,11 +97,23 @@ void SynthEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
 void SynthEngine::setEvents(std::vector<Event>&& events, double songLengthMs) {
     std::lock_guard<std::mutex> lock(eventsMutex_);
     events_ = std::move(events);
+    countIn_.clear();
+    countInAccent_.clear();
+    silenceUntil_ = -1.0e18;
+    waitGate_.store(1.0e18);
     songLengthMs_ = songLengthMs;
     cursor_ = 0;
     playing_.store(false);
     positionMs_.store(0.0);
     pendingSeek_.store(0.0);
+}
+
+void SynthEngine::setCountIn(std::vector<double>&& clickTimes, std::vector<uint8_t>&& accents, double startMs) {
+    std::lock_guard<std::mutex> lock(eventsMutex_);
+    countIn_ = std::move(clickTimes);
+    countInAccent_ = std::move(accents);
+    countInCursor_ = 0;
+    silenceUntil_ = startMs;
 }
 
 void SynthEngine::play() {
@@ -155,6 +167,7 @@ void SynthEngine::allNotesOff() {
 void SynthEngine::dispatch(const Event& e) {
     switch (e.type) {
         case NOTE_ON: {
+            if (songMuted_.load(std::memory_order_relaxed)) return;
             const int mask = muteMask_.load(std::memory_order_relaxed);
             if (e.hand == HAND_RIGHT && (mask & 1)) return;
             if (e.hand == HAND_LEFT && (mask & 2)) return;
@@ -192,6 +205,9 @@ oboe::DataCallbackResult SynthEngine::onAudioReady(oboe::AudioStream*, void* aud
         allNotesOff();
         cursor_ = std::lower_bound(events_.begin(), events_.end(), ms,
                                    [](const Event& e, double t) { return e.timeMs < t; }) - events_.begin();
+        // A count-in only applies to the seek that set it up (to just before its start).
+        if (ms >= silenceUntil_) { countIn_.clear(); countInAccent_.clear(); silenceUntil_ = -1.0e18; }
+        countInCursor_ = std::lower_bound(countIn_.begin(), countIn_.end(), ms) - countIn_.begin();
         positionMs_.store(ms, std::memory_order_relaxed);
     };
 
@@ -212,9 +228,17 @@ oboe::DataCallbackResult SynthEngine::onAudioReady(oboe::AudioStream*, void* aud
     for (int offset = 0; offset < numFrames; offset += kChunkFrames) {
         const int n = std::min(kChunkFrames, numFrames - offset);
         if (playing_.load(std::memory_order_relaxed)) {
-            const double end = pos + n * msPerFrame * speed_.load(std::memory_order_relaxed);
+            const double gate = waitGate_.load(std::memory_order_relaxed);
+            double end = pos + n * msPerFrame * speed_.load(std::memory_order_relaxed);
+            if (end > gate) end = std::max(pos, gate);   // wait mode: hold here until the notes are played
+            while (countInCursor_ < countIn_.size() && countIn_[countInCursor_] < end) {
+                const int key = countInAccent_[countInCursor_] ? 76 : 77;
+                tsf_channel_note_on(synth_, 9, key, countInAccent_[countInCursor_] ? 0.95f : 0.75f);
+                tsf_channel_note_off(synth_, 9, key);
+                countInCursor_++;
+            }
             while (cursor_ < events_.size() && events_[cursor_].timeMs < end) {
-                dispatch(events_[cursor_]);
+                if (events_[cursor_].timeMs >= silenceUntil_ || events_[cursor_].type == NOTE_OFF) dispatch(events_[cursor_]);
                 cursor_++;
             }
             pos = end;

@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+/** A count-in in progress: [beats] clicks [beatMs] apart, ending at [startMs] (song time). */
+data class CountIn(val startMs: Double, val beatMs: Double, val beats: Int)
+
 data class TransportState(
     val loaded: Boolean = false,
     val playing: Boolean = false,
@@ -34,6 +37,9 @@ class Player internal constructor(private val synth: NativeSynth) {
 
     fun load(timeline: Timeline) {
         this.timeline = timeline
+        waitGateMs = Double.POSITIVE_INFINITY // the native side resets its gate and count-in with new events
+        silenceBeforeMs = Double.NEGATIVE_INFINITY
+        countIn = null
         val events = timeline.events(includeClicks = true)
         val times = DoubleArray(events.size)
         val packed = IntArray(events.size)
@@ -64,8 +70,15 @@ class Player internal constructor(private val synth: NativeSynth) {
     private var cachedHalLatencyMs = 0.0
     private var halLatencyCheckedAt = 0L
 
+    /**
+     * When the song is sent to the piano over MIDI, what you hear is the piano, so the delay that
+     * matters is the MIDI link's, not the phone's audio path. Null = phone audio.
+     */
+    @Volatile var latencyOverrideMs: Double? = null
+
     /** Total output latency: what the audio system reports plus the calibrated adjustment. */
     fun outputLatencyMs(): Double {
+        latencyOverrideMs?.let { return it }
         val now = System.nanoTime()
         if (now - halLatencyCheckedAt > 1_000_000_000L) { // the HAL query isn't free; refresh once a second
             synth.outputLatencyMs().takeIf { it >= 0 }?.let { cachedHalLatencyMs = it }
@@ -85,7 +98,62 @@ class Player internal constructor(private val synth: NativeSynth) {
         val pos = clockBuf[0]
         if (clockBuf[3] == 0.0) return pos - outputLatencyMs() * clockBuf[2]
         val elapsedMs = (nanos - clockBuf[1].toLong()) / 1e6
-        return pos + (elapsedMs - outputLatencyMs()) * clockBuf[2]
+        // In wait mode the clock stops at the gate, so the extrapolation must too.
+        return minOf(pos + (elapsedMs - outputLatencyMs()) * clockBuf[2], waitGateMs)
+    }
+
+    /** Wait mode gate (song ms); [Double.POSITIVE_INFINITY] when off. */
+    @Volatile var waitGateMs: Double = Double.POSITIVE_INFINITY
+        private set
+
+    fun setWaitGate(ms: Double?) {
+        waitGateMs = ms ?: Double.POSITIVE_INFINITY
+        synth.setWaitGate(ms ?: 1.0e18)
+    }
+
+    /** True while the clock is held at the wait-mode gate. */
+    fun isWaiting(): Boolean = waitGateMs.isFinite() && positionMs() >= waitGateMs - 0.5
+
+    fun setSongMuted(muted: Boolean) = synth.setSongMuted(muted)
+
+    /** Song notes before the point a count-in or lead-in starts from are skipped (mirrors the native rule). */
+    fun isSongEventAudible(timeMs: Double): Boolean = timeMs >= silenceBeforeMs
+
+    @Volatile private var silenceBeforeMs = Double.NEGATIVE_INFINITY
+
+    /** The count-in of the current start, for the on-screen countdown. */
+    @Volatile var countIn: CountIn? = null
+        private set
+
+    /**
+     * Start playing from [startMs]. With [countInBars] > 0 the metronome counts that many bars in
+     * first (at the tempo and meter of the bar you start in); otherwise a silent [leadInMs] lets the
+     * first notes fall into view.
+     */
+    fun playFrom(startMs: Double, countInBars: Int, leadInMs: Double) {
+        val tl = timeline ?: return
+        synth.pause()
+        silenceBeforeMs = startMs
+        if (countInBars > 0 && tl.song.measures.isNotEmpty()) {
+            val m = tl.song.measures[tl.measureIndexAt(startMs)]
+            val ts = m.timeSignature
+            val compound = ts.denominator == 8 && ts.numerator % 3 == 0 && ts.numerator > 3
+            val beatsPerBar = if (compound) ts.numerator / 3 else ts.numerator
+            val beatQuarters = if (compound) 1.5 else 4.0 / ts.denominator
+            val beatMs = beatQuarters * com.pianotrainer.model.TempoMap.msPerBeat(tl.song.tempoMap.bpmAt(m.startBeat))
+            val n = beatsPerBar * countInBars
+            val times = DoubleArray(n) { startMs - (n - it) * beatMs }
+            val accents = BooleanArray(n) { it % beatsPerBar == 0 }
+            synth.setCountIn(times, accents, startMs)
+            countIn = CountIn(startMs, beatMs, n)
+            synth.seek(times.first() - 20.0)
+        } else {
+            synth.setCountIn(DoubleArray(0), BooleanArray(0), startMs)
+            countIn = null
+            synth.seek(startMs - leadInMs)
+        }
+        synth.play()
+        _state.update { it.copy(playing = true) }
     }
 
     fun heardNowMs(): Double = heardSongMsAt(System.nanoTime())
@@ -112,7 +180,10 @@ class Player internal constructor(private val synth: NativeSynth) {
     fun togglePlay() = if (_state.value.playing && synth.isPlaying()) pause() else play()
 
     /** Negative positions give a lead-in before the first note. */
-    fun seek(ms: Double) = synth.seek(ms.coerceAtLeast(-10_000.0))
+    fun seek(ms: Double) {
+        if (ms >= silenceBeforeMs) silenceBeforeMs = Double.NEGATIVE_INFINITY
+        synth.seek(ms.coerceAtLeast(-10_000.0))
+    }
 
     fun restart() {
         val start = _state.value.loop?.let { timeline?.measureStartMs?.get(it.first) } ?: 0.0

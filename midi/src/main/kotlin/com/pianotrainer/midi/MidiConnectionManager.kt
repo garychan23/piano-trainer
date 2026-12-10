@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.midi.MidiDevice
 import android.media.midi.MidiDeviceInfo
+import android.media.midi.MidiInputPort
 import android.media.midi.MidiManager
 import android.media.midi.MidiOutputPort
 import android.media.midi.MidiReceiver
@@ -80,6 +81,12 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
 
     private var device: MidiDevice? = null
     private var port: MidiOutputPort? = null
+    /** Port for sending to the piano (the device's *input* port), if it has one. */
+    @Volatile private var toPiano: MidiInputPort? = null
+
+    private val _canSend = MutableStateFlow(false)
+    /** True when the connected piano accepts MIDI from the phone (so songs can play through it). */
+    val canSendToPiano: StateFlow<Boolean> = _canSend.asStateFlow()
     private var connectedInfoId: Int? = null
     private var wantConnected = false
     private var reconnectJob: Job? = null
@@ -245,6 +252,8 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
         p.connect(receiver)
         device = d
         port = p
+        toPiano = if (d.info.inputPortCount > 0) runCatching { d.openInputPort(0) }.getOrNull() else null
+        _canSend.value = toPiano != null
         connectedInfoId = d.info.id
         reconnectJob?.cancel()
         _kind.value = kind
@@ -275,7 +284,27 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
         }
     }
 
+    /** Send raw MIDI bytes to the piano now. Returns false if no piano is connected. */
+    fun sendToPiano(bytes: ByteArray, offset: Int = 0, count: Int = bytes.size): Boolean {
+        val p = toPiano ?: return false
+        return runCatching { p.send(bytes, offset, count) }.isSuccess
+    }
+
+    /** All Notes Off + Sustain Off on every channel, e.g. after pausing a song the piano was playing. */
+    fun silencePiano() {
+        val msg = ByteArray(16 * 6)
+        for (ch in 0 until 16) {
+            val i = ch * 6
+            msg[i] = (0xB0 or ch).toByte(); msg[i + 1] = 123; msg[i + 2] = 0
+            msg[i + 3] = (0xB0 or ch).toByte(); msg[i + 4] = 64; msg[i + 5] = 0
+        }
+        sendToPiano(msg)
+    }
+
     private fun closeDevice() {
+        runCatching { toPiano?.close() }
+        toPiano = null
+        _canSend.value = false
         runCatching { port?.disconnect(receiver) }
         runCatching { port?.close() }
         runCatching { device?.close() }

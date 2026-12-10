@@ -13,7 +13,10 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import com.pianotrainer.app.audio.PianoOutput
 import java.io.File
 
 /** Simple manual dependency container (no DI framework needed at this size). */
@@ -28,6 +31,10 @@ class PianoApplication : Application() {
 
     /** Bluetooth / USB MIDI connection to the piano, shared by every screen. */
     lateinit var midi: MidiConnectionManager
+        private set
+
+    /** Sends songs to the piano over MIDI when "Sound from piano" is on. */
+    @Volatile var pianoOutput: PianoOutput? = null
         private set
 
     /** One audio engine for the whole app, created once the SoundFont is on disk. */
@@ -51,6 +58,15 @@ class PianoApplication : Application() {
                 midi.inputOffsetMs = s.midiOffsetMs
                 player.await()?.outputLatencyAdjustMs = s.outputLatencyAdjustMs
             }
+        }
+        // Route the song to the piano when that's switched on and the piano can receive.
+        appScope.launch {
+            val p = player.await() ?: return@launch
+            val out = PianoOutput(p, midi)
+            pianoOutput = out
+            combine(settings.settings, midi.canSendToPiano) { s, can -> s.soundOnPiano && can }
+                .distinctUntilChanged()
+                .collect { on -> if (on) out.start() else out.stop() }
         }
         midi.autoConnect()
     }

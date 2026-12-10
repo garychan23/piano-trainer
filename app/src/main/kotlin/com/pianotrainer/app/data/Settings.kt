@@ -14,6 +14,12 @@ data class AppSettings(
     val midiCalibrated: Boolean = false,
     val perfectMs: Double = 50.0,
     val goodMs: Double = 100.0,
+    /** Practice: the song waits for you to play each note. */
+    val waitMode: Boolean = false,
+    /** Practice: one bar of clicks before starting. */
+    val countIn: Boolean = true,
+    /** Play the song's notes through the connected piano instead of the phone. */
+    val soundOnPiano: Boolean = false,
 ) {
     val scoring: ScoringConfig get() = ScoringConfig(perfectMs, goodMs.coerceAtLeast(perfectMs))
 }
@@ -30,6 +36,9 @@ class SettingsStore(context: Context) {
         midiCalibrated = prefs.getBoolean("midiCalibrated", false),
         perfectMs = prefs.getFloat("perfectMs", 50f).toDouble(),
         goodMs = prefs.getFloat("goodMs", 100f).toDouble(),
+        waitMode = prefs.getBoolean("waitMode", false),
+        countIn = prefs.getBoolean("countIn", true),
+        soundOnPiano = prefs.getBoolean("soundOnPiano", false),
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -40,6 +49,9 @@ class SettingsStore(context: Context) {
             .putBoolean("midiCalibrated", s.midiCalibrated)
             .putFloat("perfectMs", s.perfectMs.toFloat())
             .putFloat("goodMs", s.goodMs.toFloat())
+            .putBoolean("waitMode", s.waitMode)
+            .putBoolean("countIn", s.countIn)
+            .putBoolean("soundOnPiano", s.soundOnPiano)
             .apply()
         _settings.value = s
     }
