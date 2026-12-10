@@ -59,3 +59,15 @@ class ScoreCorrectionsTest {
         assertEquals(setOf(0), c.withoutMeasure(1).markReviewed(1, false).reviewed)
     }
 }
+
+class PitchParseTest {
+    @Test
+    fun typedNoteNames() {
+        assertEquals(73, Pitch.parseOrNull("c#5"))
+        assertEquals(58, Pitch.parseOrNull("Bb3"))
+        assertEquals(66, Pitch.parseOrNull("F♯4"))
+        assertEquals(63, Pitch.parseOrNull("eb"))
+        assertEquals(null, Pitch.parseOrNull("H2"))
+        assertEquals(null, Pitch.parseOrNull("C9"))
+    }
+}

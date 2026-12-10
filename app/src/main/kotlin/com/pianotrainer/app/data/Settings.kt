@@ -22,6 +22,8 @@ data class AppSettings(
     val soundOnPiano: Boolean = false,
     /** Where the PDF converter runs on the PC, e.g. "192.168.1.20:8765". */
     val converterAddress: String = "",
+    /** Library order: RECENT, TITLE, ADDED or CUSTOM. */
+    val librarySort: String = "RECENT",
 ) {
     val scoring: ScoringConfig get() = ScoringConfig(perfectMs, goodMs.coerceAtLeast(perfectMs))
 }
@@ -42,6 +44,7 @@ class SettingsStore(context: Context) {
         countIn = prefs.getBoolean("countIn", true),
         soundOnPiano = prefs.getBoolean("soundOnPiano", false),
         converterAddress = prefs.getString("converterAddress", "") ?: "",
+        librarySort = prefs.getString("librarySort", "RECENT") ?: "RECENT",
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -56,6 +59,7 @@ class SettingsStore(context: Context) {
             .putBoolean("countIn", s.countIn)
             .putBoolean("soundOnPiano", s.soundOnPiano)
             .putString("converterAddress", s.converterAddress.trim())
+            .putString("librarySort", s.librarySort)
             .apply()
         _settings.value = s
     }

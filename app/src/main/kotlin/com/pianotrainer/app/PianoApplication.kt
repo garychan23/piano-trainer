@@ -45,10 +45,10 @@ class PianoApplication : Application() {
         super.onCreate()
         installCrashLogger()
         val db = Room.databaseBuilder(this, AppDatabase::class.java, "piano.db")
-            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .build()
         settings = SettingsStore(this)
-        repository = SongRepository(this, db.songDao(), settings)
+        repository = SongRepository(this, db.songDao(), settings, db.folderDao())
         appScope.launch { runCatching { repository.seedBundledSongs() } }
         midi = MidiConnectionManager(this, appScope)
         player = appScope.async(Dispatchers.IO) {

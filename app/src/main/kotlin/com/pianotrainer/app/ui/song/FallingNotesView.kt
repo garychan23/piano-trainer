@@ -57,6 +57,9 @@ fun FallingNotesView(
     val keyLabelStyle = remember { TextStyle(color = Color(0xFF6B7280), fontSize = 10.sp) }
     val activeKeys = remember { HashMap<Int, Hand>() }
     val popupStyle = remember { TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+    val noteNameStyle = remember { TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xE6000000)) }
+    // Measured once per pitch, not every frame: full name ("C#4") where it fits, else just the letter ("C#").
+    val noteNames = remember { HashMap<Int, Pair<androidx.compose.ui.text.TextLayoutResult, androidx.compose.ui.text.TextLayoutResult>>() }
     val countStyle = remember { TextStyle(fontSize = 72.sp, fontWeight = FontWeight.Bold, color = Color(0xCCFFFFFF)) }
 
     Canvas(
@@ -134,6 +137,15 @@ fun FallingNotesView(
                     else -> base
                 }
                 drawRoundRect(color, Offset(x + 2f, top), Size(kw - 4f, (bottom - top).coerceAtLeast(6f)), radius)
+                val (full, short) = noteNames.getOrPut(n.pitch) {
+                    val name = Pitch.name(n.pitch)
+                    textMeasurer.measure(name, noteNameStyle) to textMeasurer.measure(name.trimEnd { it.isDigit() || it == '-' }, noteNameStyle)
+                }
+                val label = if (full.size.width <= kw - 4f) full else short
+                val labelTop = bottom - label.size.height - 3f
+                if (label.size.width <= kw && labelTop >= top && labelTop >= 0f && bottom - top >= label.size.height + 4f) {
+                    drawText(label, topLeft = Offset(x + (kw - label.size.width) / 2f, labelTop))
+                }
             }
         }
 

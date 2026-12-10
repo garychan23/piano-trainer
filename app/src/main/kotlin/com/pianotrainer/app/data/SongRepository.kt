@@ -27,7 +27,26 @@ class SongRepository(
     private val context: Context,
     private val dao: SongDao,
     private val settings: SettingsStore,
+    private val folderDao: FolderDao,
 ) {
+    val folders: Flow<List<FolderEntity>> = folderDao.observeAll()
+
+    suspend fun createFolder(name: String): Long =
+        folderDao.insert(FolderEntity(name = name.trim().ifBlank { "New folder" }, sortOrder = folderDao.maxOrder() + 1))
+
+    suspend fun renameFolder(id: Long, name: String) = folderDao.rename(id, name.trim().ifBlank { "Folder" })
+
+    /** Deletes the folder only; its songs stay in the library. */
+    suspend fun deleteFolder(id: Long) {
+        dao.clearFolder(id)
+        folderDao.delete(id)
+    }
+
+    suspend fun moveToFolder(songId: Long, folderId: Long?) = dao.setFolder(songId, folderId)
+
+    /** Saves a custom order: [ids] from first to last. */
+    suspend fun saveOrder(ids: List<Long>) = ids.forEachIndexed { i, id -> dao.setOrder(id, i + 1) }
+
 
     private val songsDir = File(context.filesDir, "songs").apply { mkdirs() }
 
@@ -159,7 +178,8 @@ class SongRepository(
             if (c.moveToFirst()) c.getString(0) else null
         } ?: uri.lastPathSegment
 
-    private fun Song.toEntity(format: String, location: String, bundled: Boolean) = SongEntity(
+    private suspend fun Song.toEntity(format: String, location: String, bundled: Boolean) = SongEntity(
+        sortOrder = dao.maxOrder() + 1,
         title = title,
         composer = composer,
         format = format,

@@ -31,7 +31,37 @@ data class SongEntity(
     val progress: Float = 0f,
     /** Converted PDFs: low-confidence measures not yet checked in the correction editor. */
     val reviewCount: Int = 0,
+    /** Position in "Custom order" (lower first). */
+    val sortOrder: Int = 0,
+    /** Folder the song is filed in, or null. */
+    val folderId: Long? = null,
 )
+
+/** A folder the person made to group songs. */
+@Entity(tableName = "folders")
+data class FolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val sortOrder: Int = 0,
+)
+
+@Dao
+interface FolderDao {
+    @Query("SELECT * FROM folders ORDER BY sortOrder, name COLLATE NOCASE")
+    fun observeAll(): Flow<List<FolderEntity>>
+
+    @Insert
+    suspend fun insert(folder: FolderEntity): Long
+
+    @Query("UPDATE folders SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM folders WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM folders")
+    suspend fun maxOrder(): Int
+}
 
 @Dao
 interface SongDao {
@@ -56,6 +86,18 @@ interface SongDao {
     @Query("UPDATE songs SET bestScore = :score WHERE id = :id AND (bestScore IS NULL OR bestScore < :score)")
     suspend fun updateBestScore(id: Long, score: Int)
 
+    @Query("UPDATE songs SET sortOrder = :order WHERE id = :id")
+    suspend fun setOrder(id: Long, order: Int)
+
+    @Query("UPDATE songs SET folderId = :folderId WHERE id = :id")
+    suspend fun setFolder(id: Long, folderId: Long?)
+
+    @Query("UPDATE songs SET folderId = NULL WHERE folderId = :folderId")
+    suspend fun clearFolder(folderId: Long)
+
+    @Query("SELECT COALESCE(MAX(sortOrder), 0) FROM songs")
+    suspend fun maxOrder(): Int
+
     @Query("UPDATE songs SET reviewCount = :count WHERE id = :id")
     suspend fun updateReviewCount(id: Long, count: Int)
 
@@ -66,14 +108,23 @@ interface SongDao {
     suspend fun markPlayed(id: Long, time: Long, progress: Float)
 }
 
-@Database(entities = [SongEntity::class], version = 2, exportSchema = true)
+@Database(entities = [SongEntity::class, FolderEntity::class], version = 3, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun songDao(): SongDao
+    abstract fun folderDao(): FolderDao
 
     companion object {
         val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE songs ADD COLUMN reviewCount INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE songs ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE songs ADD COLUMN folderId INTEGER DEFAULT NULL")
+                db.execSQL("UPDATE songs SET sortOrder = id")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `folders` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `sortOrder` INTEGER NOT NULL)")
             }
         }
     }

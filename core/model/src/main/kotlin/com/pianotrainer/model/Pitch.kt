@@ -26,6 +26,19 @@ object Pitch {
         return fromStep(step, alter, name.substring(i).toInt())
     }
 
+    /**
+     * What a person types: "c#5", "Bb3", "F♯4", "eb 4". Returns null for anything else,
+     * or a note outside the piano. A missing octave means octave 4.
+     */
+    fun parseOrNull(text: String): Int? {
+        val t = text.trim().replace("♯", "#").replace("♭", "b").replace(" ", "")
+        val m = Regex("^([A-Ga-g])([#b]*)(-?\\d)?$").find(t) ?: return null
+        val alter = m.groupValues[2].count { it == '#' } - m.groupValues[2].count { it == 'b' }
+        val octave = m.groupValues[3].ifEmpty { "4" }.toInt()
+        val p = fromStep(m.groupValues[1][0], alter, octave)
+        return p.takeIf { it in A0..C8 }
+    }
+
     fun name(pitch: Int): String = NAMES[pitch.mod(12)] + (pitch / 12 - 1)
 
     fun isBlackKey(pitch: Int): Boolean = when (pitch.mod(12)) {

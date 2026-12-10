@@ -5,12 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,25 +23,38 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,12 +63,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,11 +85,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
@@ -90,6 +114,9 @@ import kotlin.math.roundToInt
 private val LENGTHS = listOf(0.25 to "1/16", 0.5 to "1/8", 1.0 to "1/4", 2.0 to "1/2", 4.0 to "1")
 private const val GRID = 0.25
 
+/** What tapping the note grid does. */
+private enum class TapMode(val label: String) { SELECT("Select"), ADD("Add"), REMOVE("Remove") }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewModel()) {
@@ -99,9 +126,12 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
     val crop by vm.crop.collectAsStateWithLifecycle()
     val playing by vm.playing.collectAsStateWithLifecycle()
     val looping by vm.looping.collectAsStateWithLifecycle()
-    var addMode by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(TapMode.SELECT) }
     var newLength by remember { mutableStateOf(1.0) }
+    var lastBeat by remember { mutableStateOf(0.0) }
     var tempoDialog by remember { mutableStateOf(false) }
+    var rowZoom by remember { mutableFloatStateOf(1f) }
+    var widthZoom by remember { mutableFloatStateOf(1f) }
 
     Scaffold(
         topBar = {
@@ -132,38 +162,68 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
         when {
             error != null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { Text(error!!) }
             s == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else -> Column(Modifier.fillMaxSize().padding(padding)) {
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    // ---------------- original scan
-                    Column(Modifier.weight(1f).fillMaxHeight().padding(8.dp)) {
-                        ScanView(crop, Modifier.weight(1f).fillMaxWidth())
-                        MeasureInfo(s)
+            else -> Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 8.dp)) {
+                // ---------------- original sheet music, on top
+                ScanView(crop, s.current, Modifier.weight(1f).fillMaxWidth())
+                MeasureInfo(s)
+                // ---------------- recognised notes
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SingleChoiceSegmentedButtonRow {
+                        TapMode.entries.forEachIndexed { i, m ->
+                            SegmentedButton(
+                                selected = mode == m,
+                                onClick = { mode = m; if (m != TapMode.SELECT) vm.select(null) },
+                                shape = SegmentedButtonDefaults.itemShape(i, TapMode.entries.size),
+                            ) { Text(m.label) }
+                        }
                     }
-                    // ---------------- recognised notes
-                    Column(Modifier.weight(1.15f).fillMaxHeight().padding(8.dp)) {
-                        PianoRoll(
-                            notes = s.notes,
-                            lengthBeats = s.measure?.durationBeats ?: 4.0,
-                            selected = s.selected,
-                            flats = (s.measure?.keySignature?.fifths ?: 0) < 0,
-                            onTapNote = { vm.select(it) },
-                            onTapEmpty = { pitch, beat, hand ->
-                                if (addMode) vm.addNote(pitch, beat, newLength.coerceAtMost((s.measure?.durationBeats ?: 4.0) - beat), hand)
-                                else vm.select(null)
-                            },
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        )
-                        NoteTools(
-                            s, addMode, newLength,
-                            onAddMode = { addMode = it; if (it) vm.select(null) },
-                            onNewLength = { newLength = it },
-                            vm = vm,
-                        )
-                    }
+                    Text(
+                        when (mode) {
+                            TapMode.SELECT -> "Tap a note to change it"
+                            TapMode.ADD -> "Tap the grid to add a note"
+                            TapMode.REMOVE -> "Tap a note to remove it"
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ZoomButtons("Note height", onOut = { rowZoom = (rowZoom / 1.25f).coerceAtLeast(0.5f) }, onIn = { rowZoom = (rowZoom * 1.25f).coerceAtMost(3f) })
+                    ZoomButtons("Note width", horizontal = true, onOut = { widthZoom = (widthZoom / 1.25f).coerceAtLeast(1f) }, onIn = { widthZoom = (widthZoom * 1.25f).coerceAtMost(4f) })
                 }
+                PianoRoll(
+                    notes = s.notes,
+                    lengthBeats = s.measure?.durationBeats ?: 4.0,
+                    selected = s.selected,
+                    flats = (s.measure?.keySignature?.fifths ?: 0) < 0,
+                    rowZoom = rowZoom,
+                    widthZoom = widthZoom,
+                    measureKey = s.current,
+                    onTapNote = { i ->
+                        when (mode) {
+                            TapMode.REMOVE -> vm.deleteAt(i)
+                            else -> { mode = TapMode.SELECT; vm.select(i) }
+                        }
+                    },
+                    onTapEmpty = { pitch, beat ->
+                        lastBeat = beat
+                        when (mode) {
+                            TapMode.ADD -> vm.addNote(pitch, beat, newLength.coerceAtMost((s.measure?.durationBeats ?: 4.0) - beat), handFor(pitch))
+                            else -> vm.select(null)
+                        }
+                    },
+                    modifier = Modifier.weight(1.1f).fillMaxWidth(),
+                )
+                NoteTools(
+                    s, mode, newLength, lastBeat,
+                    onNewLength = { newLength = it },
+                    vm = vm,
+                )
                 MeasureStrip(s, onPick = vm::goTo)
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -175,7 +235,6 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
                         Icon(Icons.Default.Warning, null, Modifier.size(16.dp), tint = PianoColors.Good)
                         Spacer(Modifier.width(4.dp)); Text("To check ▶")
                     }
-                    Spacer(Modifier.weight(1f))
                     IconToggleButton(checked = looping, onCheckedChange = { vm.toggleLoop() }) {
                         Icon(Icons.Default.Loop, "Loop this bar", tint = if (looping) PianoColors.RightHand else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -183,10 +242,7 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
                         Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, null)
                         Spacer(Modifier.width(4.dp)); Text(if (playing) "Stop" else "Play bar")
                     }
-                    Button(
-                        onClick = vm::acceptAndNext,
-                        colors = ButtonDefaults.buttonColors(containerColor = PianoColors.Perfect),
-                    ) {
+                    Button(onClick = vm::acceptAndNext, colors = ButtonDefaults.buttonColors(containerColor = PianoColors.Perfect)) {
                         Icon(Icons.Default.Check, null); Spacer(Modifier.width(4.dp)); Text("Looks right")
                     }
                 }
@@ -216,39 +272,255 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
     }
 }
 
-private fun confidenceColor(c: Float, low: Float): Color = when {
-    c < low -> PianoColors.Miss
-    c < 0.9f -> PianoColors.Good
-    else -> PianoColors.Perfect
-}
+/** Notes from middle C up go to the right hand by default; you can swap after adding. */
+private fun handFor(pitch: Int) = if (pitch >= 60) Hand.RIGHT else Hand.LEFT
 
 @Composable
-private fun ScanView(crop: ScanCrop?, modifier: Modifier) {
+private fun ZoomButtons(what: String, horizontal: Boolean = false, onOut: () -> Unit, onIn: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onOut, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.ZoomOut, "$what smaller") }
+        Text(if (horizontal) "↔" else "↕", fontSize = 12.sp)
+        IconButton(onClick = onIn, modifier = Modifier.size(36.dp)) { Icon(Icons.Default.ZoomIn, "$what bigger") }
+    }
+}
+
+/** The page around the current bar. Pinch or use the buttons to zoom; drag to move around. */
+@Composable
+private fun ScanView(crop: ScanCrop?, measureKey: Int, modifier: Modifier) {
+    var zoom by remember(measureKey) { mutableFloatStateOf(1f) }
+    var pan by remember(measureKey) { mutableStateOf(Offset.Zero) }
     Box(modifier.background(Color.White, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
         if (crop == null) {
             Text("No page image for this bar", color = Color.DarkGray)
             return@Box
         }
         val image = remember(crop) { crop.bitmap.asImageBitmap() }
-        Canvas(Modifier.fillMaxSize().padding(4.dp)) {
-            val scale = minOf(size.width / image.width, size.height / image.height)
+        Canvas(
+            Modifier.fillMaxSize().padding(4.dp).pointerInput(crop) {
+                detectTransformGestures { _, panChange, zoomChange, _ ->
+                    zoom = (zoom * zoomChange).coerceIn(1f, 6f)
+                    pan += panChange
+                }
+            },
+        ) {
+            val fit = minOf(size.width / image.width, size.height / image.height)
+            val scale = fit * zoom
             val w = image.width * scale
             val h = image.height * scale
-            val ox = (size.width - w) / 2
-            val oy = (size.height - h) / 2
-            drawImage(
-                image, dstOffset = IntOffset(ox.roundToInt(), oy.roundToInt()),
-                dstSize = IntSize(w.roundToInt(), h.roundToInt()),
-            )
-            // Dim the context, frame the bar being edited.
-            val l = ox + crop.measureLeft * scale
-            val r = ox + crop.measureRight * scale
-            val dim = Color.Black.copy(alpha = 0.18f)
-            drawRect(dim, Offset(ox, oy), Size(l - ox, h))
-            drawRect(dim, Offset(r, oy), Size(ox + w - r, h))
-            drawRect(PianoColors.RightHandDark, Offset(l, oy + 2), Size(r - l, h - 4), style = Stroke(3.dp.toPx()))
+            // Keep the picture covering the view: pan only as far as the zoomed image reaches.
+            val maxX = maxOf(0f, (w - size.width) / 2)
+            val maxY = maxOf(0f, (h - size.height) / 2)
+            val px = pan.x.coerceIn(-maxX, maxX)
+            val py = pan.y.coerceIn(-maxY, maxY)
+            val ox = (size.width - w) / 2 + px
+            val oy = (size.height - h) / 2 + py
+            clipRect {
+                drawImage(
+                    image, dstOffset = IntOffset(ox.roundToInt(), oy.roundToInt()),
+                    dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+                )
+                val l = ox + crop.measureLeft * scale
+                val r = ox + crop.measureRight * scale
+                val dim = Color.Black.copy(alpha = 0.18f)
+                drawRect(dim, Offset(ox, oy), Size(l - ox, h))
+                drawRect(dim, Offset(r, oy), Size(ox + w - r, h))
+                drawRect(PianoColors.RightHandDark, Offset(l, oy + 2), Size(r - l, h - 4), style = Stroke(3.dp.toPx()))
+            }
+        }
+        Row(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
+            val tint = Color(0xFF333333)
+            IconButton(onClick = { zoom = (zoom / 1.4f).coerceAtLeast(1f) }, Modifier.size(36.dp)) { Icon(Icons.Default.ZoomOut, "Zoom out", tint = tint) }
+            IconButton(onClick = { zoom = 1f; pan = Offset.Zero }, Modifier.size(36.dp)) { Icon(Icons.Default.FitScreen, "Fit", tint = tint) }
+            IconButton(onClick = { zoom = (zoom * 1.4f).coerceAtMost(6f) }, Modifier.size(36.dp)) { Icon(Icons.Default.ZoomIn, "Zoom in", tint = tint) }
         }
     }
+}
+
+/**
+ * The bar as a piano roll: one row per key (both hands, coloured by hand), one column per
+ * 16th. Zoom changes the row height and the width; the roll scrolls when it's bigger than the view.
+ */
+@Composable
+private fun PianoRoll(
+    notes: List<EditedNote>,
+    lengthBeats: Double,
+    selected: Int?,
+    flats: Boolean,
+    rowZoom: Float,
+    widthZoom: Float,
+    measureKey: Int,
+    onTapNote: (Int) -> Unit,
+    onTapEmpty: (pitch: Int, beat: Double) -> Unit,
+    modifier: Modifier,
+) {
+    val measurer = rememberTextMeasurer()
+    val lo = ((notes.minOfOrNull { it.pitch } ?: 55) - 4).coerceAtLeast(21)
+    val hi = ((notes.maxOfOrNull { it.pitch } ?: 72) + 4).coerceAtMost(108).coerceAtLeast(lo + 24)
+    val range = lo..hi
+    val density = LocalDensity.current
+    val vScroll = rememberScrollState()
+    val hScroll = rememberScrollState()
+    BoxWithConstraints(modifier.background(PianoColors.Lane, RoundedCornerShape(6.dp))) {
+        val gutter = with(density) { 34.dp.toPx() }
+        val rows = range.last - range.first + 1
+        val rowH = with(density) { (14.dp * rowZoom).toPx() }.coerceAtLeast(with(density) { maxHeight.toPx() } / rows)
+        val viewW = with(density) { maxWidth.toPx() }
+        val beatW = (viewW - gutter) * widthZoom / lengthBeats.toFloat()
+        val contentW = gutter + beatW * lengthBeats.toFloat()
+        val contentH = rowH * rows
+        // When the bar changes, centre the view on its notes.
+        LaunchedEffect(measureKey, rowZoom) {
+            androidx.compose.runtime.withFrameNanos { } // wait for the first layout so maxValue is known
+            val mid = notes.map { it.pitch }.average().takeIf { !it.isNaN() } ?: 64.0
+            val y = ((range.last - mid) * rowH - with(density) { maxHeight.toPx() } / 2).toInt()
+            vScroll.scrollTo(y.coerceIn(0, vScroll.maxValue.coerceAtLeast(0)))
+        }
+        Box(Modifier.fillMaxSize().verticalScroll(vScroll).horizontalScroll(hScroll)) {
+            Canvas(
+                Modifier.size(with(density) { contentW.toDp() }, with(density) { contentH.toDp() })
+                    .pointerInput(notes, lengthBeats, range, rowH, beatW) {
+                        detectTapGestures { pos ->
+                            if (pos.x < gutter) return@detectTapGestures
+                            val beat = (pos.x - gutter) / beatW
+                            val pitch = range.last - floor(pos.y / rowH).toInt()
+                            val hit = notes.withIndex().filter { (_, n) ->
+                                beat >= n.offsetBeats - 0.05 && beat <= n.offsetBeats + n.durationBeats && abs(n.pitch - pitch) <= 1
+                            }.minByOrNull { (_, n) -> abs(n.pitch - pitch) * 10 + abs(n.offsetBeats - beat) }
+                            if (hit != null) onTapNote(hit.index)
+                            else onTapEmpty(pitch, (floor(beat / GRID) * GRID).coerceIn(0.0, lengthBeats - GRID))
+                        }
+                    },
+            ) {
+                drawRoll(measurer, notes, range, lengthBeats, selected, flats, gutter, rowH, beatW)
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawRoll(
+    measurer: TextMeasurer,
+    notes: List<EditedNote>,
+    range: IntRange,
+    lengthBeats: Double,
+    selected: Int?,
+    flats: Boolean,
+    gutter: Float,
+    rowH: Float,
+    beatW: Float,
+) {
+    val labelSize = (rowH * 0.45f / density).coerceIn(8f, 14f).sp
+    for (p in range) {
+        val y = (range.last - p) * rowH
+        if (Pitch.isBlackKey(p)) drawRect(Color.Black.copy(alpha = 0.25f), Offset(gutter, y), Size(size.width - gutter, rowH))
+        if (p % 12 == 0 || p % 12 == 5) drawLine(PianoColors.BarLine, Offset(gutter, y + rowH), Offset(size.width, y + rowH), 1f)
+        if (p == 60) drawRect(PianoColors.RightHand.copy(alpha = 0.08f), Offset(gutter, y), Size(size.width - gutter, rowH))
+        if (p % 12 == 0 || (rowH > 22f * density && !Pitch.isBlackKey(p))) {
+            val label = measurer.measure(Pitch.name(p), TextStyle(fontSize = labelSize, color = Color.LightGray))
+            drawText(label, topLeft = Offset(2f, y + (rowH - label.size.height) / 2))
+        }
+    }
+    var b = 0.0
+    while (b <= lengthBeats + 1e-6) {
+        val x = gutter + (b * beatW).toFloat()
+        val strong = abs(b - b.roundToInt()) < 1e-6
+        drawLine(if (strong) PianoColors.BarLine else PianoColors.BarLine.copy(alpha = 0.35f), Offset(x, 0f), Offset(x, size.height), if (strong) 2f else 1f)
+        b += GRID
+    }
+    notes.forEachIndexed { i, n ->
+        if (n.pitch !in range) return@forEachIndexed
+        val fill = if (n.hand == Hand.RIGHT) PianoColors.RightHand else PianoColors.LeftHand
+        val x = gutter + (n.offsetBeats * beatW).toFloat()
+        val w = (n.durationBeats * beatW).toFloat().coerceAtMost(size.width - x).coerceAtLeast(6f)
+        val y = (range.last - n.pitch) * rowH
+        drawRoundRect(fill, Offset(x + 1, y + 1), Size(w - 2, rowH - 2), CornerRadius(4f))
+        if (i == selected) drawRoundRect(Color.White, Offset(x, y), Size(w, rowH), CornerRadius(4f), style = Stroke(3f))
+        val label = measurer.measure(noteName(n.pitch, flats), TextStyle(fontSize = labelSize, color = Color.Black, fontWeight = FontWeight.Bold))
+        if (label.size.width < w - 4) drawText(label, topLeft = Offset(x + 4, y + (rowH - label.size.height) / 2))
+    }
+}
+
+@Composable
+private fun ArrowBtn(icon: ImageVector, description: String, onClick: () -> Unit) {
+    FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(40.dp)) { Icon(icon, description) }
+}
+
+/** Typing a note name: sets the selected note's pitch, or adds a note when nothing is selected. */
+@Composable
+private fun NoteNameField(placeholder: String, button: String, onApply: (Int) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val pitch = Pitch.parseOrNull(text)
+    val apply = { pitch?.let { onApply(it); text = "" } }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        OutlinedTextField(
+            value = text, onValueChange = { text = it.take(5) },
+            placeholder = { Text(placeholder, fontSize = 13.sp) }, singleLine = true,
+            isError = text.isNotBlank() && pitch == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { apply() }),
+            modifier = Modifier.width(120.dp),
+            textStyle = TextStyle(fontSize = 14.sp),
+        )
+        TextButton(onClick = { apply() }, enabled = pitch != null) { Text(button) }
+    }
+}
+
+@Composable
+private fun NoteTools(
+    s: EditorState,
+    mode: TapMode,
+    newLength: Double,
+    lastBeat: Double,
+    onNewLength: (Double) -> Unit,
+    vm: EditorViewModel,
+) {
+    val sel = s.selected?.let { s.notes.getOrNull(it) }
+    val flats = (s.measure?.keySignature?.fifths ?: 0) < 0
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (sel != null) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "${noteName(sel.pitch, flats)} · ${lengthLabel(sel.durationBeats)} · beat ${"%.2f".format(sel.offsetBeats + 1).trimEnd('0').trimEnd('.')}",
+                    fontWeight = FontWeight.SemiBold, modifier = Modifier.width(140.dp),
+                )
+                ArrowBtn(Icons.Default.ArrowUpward, "Up a semitone") { vm.updateSelected { it.copy(pitch = it.pitch + 1) } }
+                ArrowBtn(Icons.Default.ArrowDownward, "Down a semitone") { vm.updateSelected { it.copy(pitch = it.pitch - 1) } }
+                ArrowBtn(Icons.Default.KeyboardDoubleArrowUp, "Up an octave") { vm.updateSelected { it.copy(pitch = it.pitch + 12) } }
+                ArrowBtn(Icons.Default.KeyboardDoubleArrowDown, "Down an octave") { vm.updateSelected { it.copy(pitch = it.pitch - 12) } }
+                ArrowBtn(Icons.Default.KeyboardArrowLeft, "Earlier") { vm.updateSelected { it.copy(offsetBeats = it.offsetBeats - GRID) } }
+                ArrowBtn(Icons.Default.KeyboardArrowRight, "Later") { vm.updateSelected { it.copy(offsetBeats = it.offsetBeats + GRID) } }
+                NoteNameField("e.g. F#4", "Set") { p -> vm.updateSelected { it.copy(pitch = p) } }
+                OutlinedButton(onClick = { vm.updateSelected { it.copy(hand = if (it.hand == Hand.RIGHT) Hand.LEFT else Hand.RIGHT) } }) {
+                    Text(if (sel.hand == Hand.RIGHT) "Right hand → left" else "Left hand → right")
+                }
+                IconButton(onClick = vm::deleteSelected) { Icon(Icons.Default.Delete, "Remove note", tint = PianoColors.Miss) }
+            }
+            LengthRow(sel.durationBeats) { len -> vm.updateSelected { it.copy(durationBeats = len) } }
+        } else {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (mode == TapMode.ADD) {
+                    Text("New note length:", style = MaterialTheme.typography.bodySmall)
+                    LengthRow(newLength, onNewLength)
+                }
+                NoteNameField("Type a note", "Add at beat ${"%.2f".format(lastBeat + 1).trimEnd('0').trimEnd('.')}") { p ->
+                    val len = s.measure?.durationBeats ?: 4.0
+                    vm.addNote(p, lastBeat, newLength.coerceAtMost(len - lastBeat), handFor(p))
+                }
+                if (s.edited) TextButton(onClick = vm::revertMeasure) { Text("Undo all changes to this bar") }
+            }
+        }
+    }
+}
+
+private fun confidenceColor(c: Float, low: Float): Color = when {
+    c < low -> PianoColors.Miss
+    c < 0.9f -> PianoColors.Good
+    else -> PianoColors.Perfect
 }
 
 @Composable
@@ -293,143 +565,6 @@ private fun lengthLabel(beats: Double): String {
 }
 
 /** Two stacked piano rolls (right hand above, left hand below) for one measure. */
-@Composable
-private fun PianoRoll(
-    notes: List<EditedNote>,
-    lengthBeats: Double,
-    selected: Int?,
-    flats: Boolean,
-    onTapNote: (Int) -> Unit,
-    onTapEmpty: (pitch: Int, beat: Double, hand: Hand) -> Unit,
-    modifier: Modifier,
-) {
-    val measurer = rememberTextMeasurer()
-    val rh = rangeFor(notes.filter { it.hand == Hand.RIGHT }.map { it.pitch }, 67)
-    val lh = rangeFor(notes.filter { it.hand == Hand.LEFT }.map { it.pitch }, 48)
-    Column(modifier.background(PianoColors.Lane, RoundedCornerShape(6.dp)).padding(4.dp)) {
-        listOf(Hand.RIGHT to rh, Hand.LEFT to lh).forEach { (hand, range) ->
-            val gutter = with(androidx.compose.ui.platform.LocalDensity.current) { 34.dp.toPx() }
-            Canvas(
-                Modifier.weight(1f).fillMaxWidth().padding(vertical = 2.dp)
-                    .pointerInput(notes, lengthBeats, range, hand) {
-                        detectTapGestures { pos ->
-                            val rows = range.last - range.first + 1
-                            val rowH = size.height.toFloat() / rows
-                            val beatW = (size.width - gutter) / lengthBeats.toFloat()
-                            if (pos.x < gutter) return@detectTapGestures
-                            val beat = (pos.x - gutter) / beatW
-                            val pitch = range.last - floor(pos.y / rowH).toInt()
-                            // Nearest note of this hand under the finger (a row's slack either way).
-                            val hit = notes.withIndex().filter { (_, n) ->
-                                n.hand == hand && beat >= n.offsetBeats - 0.05 && beat <= n.offsetBeats + n.durationBeats &&
-                                    abs(n.pitch - pitch) <= 1
-                            }.minByOrNull { (_, n) -> abs(n.pitch - pitch) * 10 + abs(n.offsetBeats - beat) }
-                            if (hit != null) onTapNote(hit.index)
-                            else onTapEmpty(pitch, (floor(beat / GRID) * GRID).coerceIn(0.0, lengthBeats - GRID), hand)
-                        }
-                    },
-            ) {
-                drawRoll(measurer, notes, hand, range, lengthBeats, selected, flats, gutter)
-            }
-        }
-    }
-}
-
-private fun rangeFor(pitches: List<Int>, centre: Int): IntRange {
-    var lo = (pitches.minOrNull() ?: centre) - 2
-    var hi = (pitches.maxOrNull() ?: centre) + 2
-    while (hi - lo < 14) { lo--; hi++ }
-    return lo.coerceAtLeast(21)..hi.coerceAtMost(108)
-}
-
-private fun DrawScope.drawRoll(
-    measurer: TextMeasurer,
-    notes: List<EditedNote>,
-    hand: Hand,
-    range: IntRange,
-    lengthBeats: Double,
-    selected: Int?,
-    flats: Boolean,
-    gutter: Float,
-) {
-    val rows = range.last - range.first + 1
-    val rowH = size.height / rows
-    val beatW = (size.width - gutter) / lengthBeats.toFloat()
-    // Rows: black-key rows darker, C rows labelled.
-    for (p in range) {
-        val y = (range.last - p) * rowH
-        if (Pitch.isBlackKey(p)) drawRect(Color.Black.copy(alpha = 0.25f), Offset(gutter, y), Size(size.width - gutter, rowH))
-        if (p % 12 == 0 || p % 12 == 5) drawLine(PianoColors.BarLine, Offset(gutter, y + rowH), Offset(size.width, y + rowH), 1f)
-        if (p % 12 == 0 || rows <= 18 && !Pitch.isBlackKey(p)) {
-            val label = measurer.measure(Pitch.name(p), TextStyle(fontSize = 9.sp, color = Color.LightGray))
-            drawText(label, topLeft = Offset(2f, y + (rowH - label.size.height) / 2))
-        }
-    }
-    // Beat grid.
-    var b = 0.0
-    while (b <= lengthBeats + 1e-6) {
-        val x = gutter + (b * beatW).toFloat()
-        val strong = abs(b - b.roundToInt()) < 1e-6
-        drawLine(if (strong) PianoColors.BarLine else PianoColors.BarLine.copy(alpha = 0.35f), Offset(x, 0f), Offset(x, size.height), if (strong) 2f else 1f)
-        b += GRID
-    }
-    // Hand label.
-    val tag = measurer.measure(if (hand == Hand.RIGHT) "Right hand" else "Left hand", TextStyle(fontSize = 10.sp, color = Color.Gray))
-    drawText(tag, topLeft = Offset(size.width - tag.size.width - 4f, 2f))
-    // Notes.
-    val fill = if (hand == Hand.RIGHT) PianoColors.RightHand else PianoColors.LeftHand
-    notes.forEachIndexed { i, n ->
-        if (n.hand != hand || n.pitch !in range) return@forEachIndexed
-        val x = gutter + (n.offsetBeats * beatW).toFloat()
-        val w = (n.durationBeats * beatW).toFloat().coerceAtMost(size.width - x).coerceAtLeast(6f)
-        val y = (range.last - n.pitch) * rowH
-        val sel = i == selected
-        drawRoundRect(fill, Offset(x + 1, y + 1), Size(w - 2, rowH - 2), CornerRadius(4f))
-        if (sel) drawRoundRect(Color.White, Offset(x, y), Size(w, rowH), CornerRadius(4f), style = Stroke(3f))
-        val label = measurer.measure(noteName(n.pitch, flats), TextStyle(fontSize = (rowH * 0.42f).coerceIn(8f, 13f).sp, color = Color.Black, fontWeight = FontWeight.Bold))
-        if (label.size.width < w - 4) drawText(label, topLeft = Offset(x + 4, y + (rowH - label.size.height) / 2))
-    }
-}
-
-@Composable
-private fun NoteTools(
-    s: EditorState,
-    addMode: Boolean,
-    newLength: Double,
-    onAddMode: (Boolean) -> Unit,
-    onNewLength: (Double) -> Unit,
-    vm: EditorViewModel,
-) {
-    val sel = s.selected?.let { s.notes.getOrNull(it) }
-    val flats = (s.measure?.keySignature?.fifths ?: 0) < 0
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (sel != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${noteName(sel.pitch, flats)} · ${lengthLabel(sel.durationBeats)} · beat ${"%.2f".format(sel.offsetBeats + 1).trimEnd('0').trimEnd('.')}",
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.width(150.dp))
-                SmallBtn("−1") { vm.updateSelected { it.copy(pitch = it.pitch - 1) } }
-                SmallBtn("+1") { vm.updateSelected { it.copy(pitch = it.pitch + 1) } }
-                SmallBtn("8va↓") { vm.updateSelected { it.copy(pitch = it.pitch - 12) } }
-                SmallBtn("8va↑") { vm.updateSelected { it.copy(pitch = it.pitch + 12) } }
-                SmallBtn("◀") { vm.updateSelected { it.copy(offsetBeats = it.offsetBeats - GRID) } }
-                SmallBtn("▶") { vm.updateSelected { it.copy(offsetBeats = it.offsetBeats + GRID) } }
-                SmallBtn(if (sel.hand == Hand.RIGHT) "→ LH" else "→ RH") {
-                    vm.updateSelected { it.copy(hand = if (it.hand == Hand.RIGHT) Hand.LEFT else Hand.RIGHT) }
-                }
-                IconButton(onClick = vm::deleteSelected) { Icon(Icons.Default.Delete, "Delete note", tint = PianoColors.Miss) }
-            }
-            LengthRow(sel.durationBeats) { len -> vm.updateSelected { it.copy(durationBeats = len) } }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = addMode, onClick = { onAddMode(!addMode) }, label = { Text(if (addMode) "Adding: tap the grid" else "Add notes") })
-                if (s.edited) TextButton(onClick = vm::revertMeasure) { Text("Undo all changes to this bar") }
-                if (!addMode) Text("Tap a note to change it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (addMode) LengthRow(newLength, onNewLength)
-        }
-    }
-}
-
 @Composable
 private fun LengthRow(current: Double, onPick: (Double) -> Unit) {
     val dotted = LENGTHS.any { abs(current - it.first * 1.5) < 1e-6 }

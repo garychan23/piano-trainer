@@ -194,6 +194,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         preview(pitch)
     }
 
+    fun deleteAt(i: Int) {
+        val notes = notesOf(current).toMutableList()
+        if (i !in notes.indices) return
+        notes.removeAt(i)
+        selected = null
+        change(corrections.withMeasure(current, notes))
+    }
+
     fun deleteSelected() {
         val i = selected ?: return
         val notes = notesOf(current).toMutableList()
