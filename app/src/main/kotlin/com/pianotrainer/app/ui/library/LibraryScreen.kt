@@ -45,7 +45,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.pianotrainer.app.PianoApplication
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,6 +77,11 @@ fun LibraryScreen(
     val importing by vm.importing.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var confirmDelete by remember { mutableStateOf<SongEntity?>(null) }
+    val app = LocalContext.current.applicationContext as PianoApplication
+    var crashReport by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        crashReport = withContext(Dispatchers.IO) { app.crashFile.takeIf { it.exists() }?.readText() }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.import(uri)
@@ -105,6 +121,27 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    crashReport?.let { report ->
+        val clipboard = LocalClipboardManager.current
+        val dismiss = { app.crashFile.delete(); crashReport = null }
+        AlertDialog(
+            onDismissRequest = { dismiss() },
+            title = { Text("The app closed unexpectedly last time") },
+            text = {
+                Column {
+                    Text("Copy this report and paste it to Claude so the problem can be fixed.")
+                    Spacer(Modifier.padding(top = 8.dp))
+                    Text(
+                        report.take(1500), fontFamily = FontFamily.Monospace, fontSize = 10.sp,
+                        modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { clipboard.setText(AnnotatedString(report)); dismiss() }) { Text("Copy report") } },
+            dismissButton = { TextButton(onClick = { dismiss() }) { Text("Dismiss") } },
+        )
     }
 
     confirmDelete?.let { song ->

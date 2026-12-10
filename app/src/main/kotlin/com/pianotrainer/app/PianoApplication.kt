@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import java.io.File
 
 /** Simple manual dependency container (no DI framework needed at this size). */
 class PianoApplication : Application() {
@@ -26,11 +27,29 @@ class PianoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        installCrashLogger()
         val db = Room.databaseBuilder(this, AppDatabase::class.java, "piano.db").build()
         repository = SongRepository(this, db.songDao())
         appScope.launch { runCatching { repository.seedBundledSongs() } }
         player = appScope.async(Dispatchers.IO) {
             runCatching { Player.create(SoundFontInstaller.install(this@PianoApplication).absolutePath) }.getOrNull()
+        }
+    }
+
+    /** File holding the last crash's stack trace, shown once on the next launch so it can be shared. */
+    val crashFile: File get() = File(filesDir, "last_crash.txt")
+
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching {
+                crashFile.writeText(
+                    "Piano Trainer ${packageManager.getPackageInfo(packageName, 0).versionName}\n" +
+                        "Android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.MODEL})\n" +
+                        "Thread: ${thread.name}\n\n" + e.stackTraceToString()
+                )
+            }
+            previous?.uncaughtException(thread, e)
         }
     }
 }

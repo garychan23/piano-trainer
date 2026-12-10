@@ -82,15 +82,19 @@ fun FallingNotesView(
 
         clipRect(bottom = kbTop) {
             // Bar lines with measure numbers.
-            val firstMeasure = timeline.measureIndexAt(now)
-            var mi = firstMeasure
+            // Only bar lines still above the keyboard; a line that has already passed the
+            // keyboard would put its label below the canvas, which drawText rejects.
+            var mi = timeline.measureIndexAt(now)
             while (mi < timeline.measureStartMs.size) {
                 val t = timeline.measureStartMs[mi]
                 if (t > now + lookAheadMs) break
+                mi++
+                if (t < now) continue
                 val y = yOf(t)
                 drawLine(PianoColors.BarLine, Offset(0f, y), Offset(w, y), strokeWidth = 1.5f)
-                drawText(textMeasurer, timeline.song.measures[mi].number, Offset(6f, y - 16f), labelStyle)
-                mi++
+                val label = textMeasurer.measure(timeline.song.measures[mi - 1].number, labelStyle)
+                val labelY = y - label.size.height - 2f
+                if (labelY >= 0f) drawText(label, topLeft = Offset(6f, labelY))
             }
 
             // Notes.
