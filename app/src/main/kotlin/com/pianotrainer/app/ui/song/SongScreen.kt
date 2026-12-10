@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Piano
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -32,6 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -43,10 +48,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.Color
+import com.pianotrainer.game.SongSummary
+import com.pianotrainer.importer.MusicXmlParser
+import com.pianotrainer.input.InputState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,7 +76,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
-fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = viewModel()) {
+fun SongScreen(songId: Long, onBack: () -> Unit, onOpenSettings: () -> Unit, vm: SongViewModel = viewModel()) {
     LaunchedEffect(songId) { vm.load(songId) }
     GameScreenWindowSetup()
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -77,32 +89,49 @@ fun SongScreen(songId: Long, onBack: () -> Unit, vm: SongViewModel = viewModel()
                 Text(s.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = onBack) { Text("Back") }
             }
-            is SongUiState.Ready -> ReadyContent(s, vm, onBack)
+            is SongUiState.Ready -> ReadyContent(s, vm, onBack, onOpenSettings)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> Unit) {
+private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> Unit, onOpenSettings: () -> Unit) {
     val player = s.player
     val timeline = s.timeline
     val transport by player.state.collectAsState()
+    val mode by vm.mode.collectAsStateWithLifecycle()
+    val playHands by vm.playHands.collectAsStateWithLifecycle()
+    val session by vm.session.collectAsStateWithLifecycle()
+    val summary by vm.summary.collectAsStateWithLifecycle()
+    val midiState by vm.midiState.collectAsStateWithLifecycle()
     var showLoopDialog by remember { mutableStateOf(false) }
 
-    // Low-rate UI clock for the seek bar and bar counter (the notes themselves are drawn per frame).
+    LaunchedEffect(Unit) { vm.ensureLoaded() }
+
+    // Game frame loop: expire missed notes in step with the display.
+    LaunchedEffect(session) {
+        val sess = session ?: return@LaunchedEffect
+        while (true) withFrameNanos { sess.onFrame() }
+    }
+
+    // Low-rate UI clock for the seek bar, bar counter and end-of-song detection.
     var positionMs by remember { mutableDoubleStateOf(0.0) }
     var seeking by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(player) {
+        var wasPlaying = false
         while (true) {
             positionMs = player.positionMs()
             vm.notePosition(positionMs)
             player.syncPlayingFlag()
+            val playing = player.isPlayingNow()
+            if (wasPlaying && !playing && positionMs >= timeline.lengthMs) vm.onSongFinished()
+            wasPlaying = playing
             delay(100)
         }
     }
     val measureCount = timeline.song.measures.size
-    val currentMeasure = timeline.measureIndexAt(positionMs)
+    val currentMeasure = timeline.measureIndexAt(positionMs.coerceAtLeast(0.0))
 
     Column(Modifier.fillMaxSize()) {
         // ---- Control bar
@@ -112,39 +141,56 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             IconButton(onClick = { player.pause(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Text(
-                s.title, Modifier.widthIn(max = 180.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.width(6.dp))
-            IconButton(onClick = { player.restart() }) { Icon(Icons.Default.SkipPrevious, "Restart") }
-            FilledIconButton(onClick = { player.togglePlay() }) {
-                Icon(if (transport.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (transport.playing) "Pause" else "Play")
+            Text(s.title, Modifier.widthIn(max = 130.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(4.dp))
+            SingleChoiceSegmentedButtonRow {
+                SegmentedButton(mode == Mode.LISTEN, { vm.setMode(Mode.LISTEN) }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("Listen") }
+                SegmentedButton(mode == Mode.PLAY, { vm.setMode(Mode.PLAY) }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Play") }
             }
-            Spacer(Modifier.width(8.dp))
-            Text("Tempo ${(transport.speed * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(78.dp))
+            if (mode == Mode.PLAY) {
+                FilledIconButton(onClick = { if (session == null) vm.startGame() else player.togglePlay() }) {
+                    Icon(if (transport.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (transport.playing) "Pause" else "Start")
+                }
+                IconButton(onClick = { vm.startGame() }) { Icon(Icons.Default.Replay, "Start over") }
+            } else {
+                IconButton(onClick = { player.restart() }) { Icon(Icons.Default.SkipPrevious, "Restart") }
+                FilledIconButton(onClick = { player.togglePlay() }) {
+                    Icon(if (transport.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (transport.playing) "Pause" else "Play")
+                }
+            }
+            Text("${(transport.speed * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(40.dp))
             var speedDrag by remember { mutableFloatStateOf(transport.speed) }
             LaunchedEffect(transport.speed) { speedDrag = transport.speed }
             Slider(
                 value = speedDrag,
                 onValueChange = { speedDrag = (it * 20).roundToInt() / 20f; player.setSpeed(speedDrag) }, // 5 % steps
                 valueRange = 0.25f..1.5f,
-                modifier = Modifier.width(150.dp),
+                modifier = Modifier.width(120.dp),
             )
             Spacer(Modifier.weight(1f))
-            FilterChip(
-                selected = !transport.mutedRight, onClick = { player.setMuted(Hand.RIGHT, !transport.mutedRight) },
-                label = { Text("Right") },
-            )
-            FilterChip(
-                selected = !transport.mutedLeft, onClick = { player.setMuted(Hand.LEFT, !transport.mutedLeft) },
-                label = { Text("Left") },
-            )
+            if (mode == Mode.PLAY) {
+                Text("You play", style = MaterialTheme.typography.labelSmall)
+                FilterChip(selected = Hand.RIGHT in playHands, onClick = { vm.togglePlayHand(Hand.RIGHT) }, label = { Text("R") })
+                FilterChip(selected = Hand.LEFT in playHands, onClick = { vm.togglePlayHand(Hand.LEFT) }, label = { Text("L") })
+            } else {
+                FilterChip(selected = !transport.mutedRight, onClick = { player.setMuted(Hand.RIGHT, !transport.mutedRight) }, label = { Text("Right") })
+                FilterChip(selected = !transport.mutedLeft, onClick = { player.setMuted(Hand.LEFT, !transport.mutedLeft) }, label = { Text("Left") })
+            }
             IconToggleButton(checked = transport.metronome, onCheckedChange = { player.setMetronome(it) }) {
                 Icon(Icons.Default.Timer, "Metronome", tint = if (transport.metronome) PianoColors.LeftHand else MaterialTheme.colorScheme.onSurface)
             }
             IconToggleButton(checked = transport.loop != null, onCheckedChange = { showLoopDialog = true }) {
                 Icon(Icons.Default.Repeat, "Loop", tint = if (transport.loop != null) PianoColors.RightHand else MaterialTheme.colorScheme.onSurface)
+            }
+            IconButton(onClick = { player.pause(); onOpenSettings() }) {
+                Icon(
+                    Icons.Default.Piano, "Piano connection",
+                    tint = when (midiState) {
+                        is InputState.Connected -> PianoColors.Perfect
+                        is InputState.Connecting -> PianoColors.Good
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
             }
         }
 
@@ -168,7 +214,10 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
             )
         }
 
-        FallingNotesView(timeline, s.keyboard, player, Modifier.fillMaxWidth().weight(1f))
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            FallingNotesView(timeline, s.keyboard, player, Modifier.fillMaxSize(), session = session)
+            if (mode == Mode.PLAY) GameHud(session, midiState, onOpenSettings, Modifier.align(Alignment.TopEnd).padding(12.dp))
+        }
     }
 
     if (showLoopDialog) {
@@ -190,6 +239,7 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
             confirmButton = {
                 TextButton(onClick = {
                     player.setLoop(range.start.roundToInt()..range.endInclusive.roundToInt())
+                    vm.onLoopChanged()
                     showLoopDialog = false
                 }) { Text("Loop") }
             },
@@ -198,6 +248,99 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
             },
         )
     }
+
+    summary?.let { SummaryDialog(it, onPlayAgain = { vm.startGame() }, onClose = { vm.dismissSummary() }) }
+}
+
+@Composable
+private fun GameHud(session: GameSession?, midiState: InputState, onOpenSettings: () -> Unit, modifier: Modifier) {
+    Column(modifier.background(Color(0xAA000000), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.End) {
+        if (midiState !is InputState.Connected) {
+            Text(
+                when (midiState) {
+                    is InputState.Connecting -> "Connecting to ${midiState.name}…"
+                    is InputState.Failed -> midiState.reason
+                    else -> "Piano not connected"
+                },
+                color = PianoColors.Good, style = MaterialTheme.typography.labelMedium,
+            )
+            TextButton(onClick = onOpenSettings) { Text("Connect piano") }
+        }
+        if (session == null) {
+            Text("Press ▶ to start", style = MaterialTheme.typography.labelLarge)
+        } else {
+            val stats by session.stats.collectAsStateWithLifecycle()
+            Text("${stats.accuracy.roundToInt()}%", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("Combo ${stats.combo}", style = MaterialTheme.typography.labelLarge, color = if (stats.combo >= 10) PianoColors.Perfect else Color.White)
+            Text("${stats.perfect} perfect · ${stats.good} good · ${stats.miss} miss", style = MaterialTheme.typography.labelSmall)
+            if (stats.extra > 0) Text("${stats.extra} extra", style = MaterialTheme.typography.labelSmall, color = PianoColors.Miss)
+        }
+    }
+}
+
+@Composable
+private fun SummaryDialog(summary: SongSummary, onPlayAgain: () -> Unit, onClose: () -> Unit) {
+    val st = summary.stats
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("${st.accuracy.roundToInt()}% accuracy") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("${st.perfect} perfect, ${st.good} good, ${st.miss} missed of ${st.totalNotes} notes. Best combo ${st.maxCombo}.")
+                if (st.extra > 0) Text("${st.extra} extra or wrong notes.")
+                summary.meanOffsetMs?.let { m ->
+                    val spread = summary.offsetStdDevMs?.roundToInt() ?: 0
+                    Text(
+                        when {
+                            m < -15 -> "Timing: you tended to rush, ${(-m).roundToInt()} ms early on average (spread ±$spread ms)."
+                            m > 15 -> "Timing: you tended to drag, ${m.roundToInt()} ms late on average (spread ±$spread ms)."
+                            else -> "Timing: right on the beat on average (spread ±$spread ms)."
+                        },
+                    )
+                }
+                if (summary.hardestMeasures.isNotEmpty()) {
+                    Text("Hardest bars", fontWeight = FontWeight.SemiBold)
+                    summary.hardestMeasures.forEach { m ->
+                        val parts = listOfNotNull(
+                            m.misses.takeIf { it > 0 }?.let { "$it missed" },
+                            m.goods.takeIf { it > 0 }?.let { "$it slightly off" },
+                            m.extras.takeIf { it > 0 }?.let { "$it extra" },
+                        )
+                        Text("Bar ${m.number}: ${parts.joinToString(", ")}")
+                    }
+                }
+                summary.dynamics?.let { d ->
+                    Text("Dynamics", fontWeight = FontWeight.SemiBold)
+                    val diff = d.meanPlayed - d.meanExpected
+                    Text(
+                        when {
+                            diff > 10 -> "Overall you played louder than marked (velocity ${d.meanPlayed.roundToInt()} vs ${d.meanExpected.roundToInt()})."
+                            diff < -10 -> "Overall you played softer than marked (velocity ${d.meanPlayed.roundToInt()} vs ${d.meanExpected.roundToInt()})."
+                            else -> "Overall loudness matched the markings (velocity ${d.meanPlayed.roundToInt()})."
+                        },
+                    )
+                    d.correlation?.let { c ->
+                        Text(
+                            when {
+                                c > 0.5 -> "Your louds and softs followed the markings well."
+                                c > 0.2 -> "Your louds and softs partly followed the markings."
+                                else -> "The contrast between loud and soft passages didn't come through yet."
+                            },
+                        )
+                    }
+                    if (d.byLevel.size > 1) {
+                        val names = MusicXmlParser.DYNAMIC_VELOCITY.entries.groupBy({ it.value }, { it.key })
+                        d.byLevel.forEach { (level, played) ->
+                            val name = names[level]?.firstOrNull() ?: "velocity $level"
+                            Text("  $name → you played ${played.roundToInt()}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onPlayAgain) { Text("Play again") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
 }
 
 /** Landscape, full screen and screen-on while the game screen is visible. */

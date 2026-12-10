@@ -4,6 +4,7 @@
 #include <android/log.h>
 #include <algorithm>
 #include <cstring>
+#include <ctime>
 
 #define LOG_TAG "PianoSynth"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -113,7 +114,24 @@ void SynthEngine::pause() {
     live_.push({2, 0, 0, 0});
 }
 
-void SynthEngine::seek(double ms) { pendingSeek_.store(std::max(0.0, ms)); }
+// Negative positions are allowed: they give a lead-in before the first note.
+void SynthEngine::seek(double ms) { pendingSeek_.store(std::max(-10000.0, ms)); }
+
+void SynthEngine::clock(double out[4]) const {
+    uint32_t s1, s2;
+    double pos;
+    int64_t nanos;
+    do {
+        s1 = clockSeq_.load(std::memory_order_acquire);
+        pos = clockPos_.load(std::memory_order_relaxed);
+        nanos = clockNanos_.load(std::memory_order_relaxed);
+        s2 = clockSeq_.load(std::memory_order_acquire);
+    } while (s1 != s2 || (s1 & 1u));
+    out[0] = pos;
+    out[1] = (double) nanos;
+    out[2] = speed_.load();
+    out[3] = playing_.load() ? 1.0 : 0.0;
+}
 
 void SynthEngine::liveNoteOn(int channel, int key, int velocity) {
     live_.push({0, (uint8_t) channel, (uint8_t) key, (uint8_t) velocity});
@@ -177,10 +195,18 @@ oboe::DataCallbackResult SynthEngine::onAudioReady(oboe::AudioStream*, void* aud
         positionMs_.store(ms, std::memory_order_relaxed);
     };
 
-    const double seekTo = pendingSeek_.exchange(-1.0);
-    if (seekTo >= 0.0) doSeek(seekTo);
+    const double seekTo = pendingSeek_.exchange(kNoSeek);
+    if (seekTo > kNoSeek) doSeek(seekTo);
 
     double pos = positionMs_.load(std::memory_order_relaxed);
+    {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        clockSeq_.fetch_add(1, std::memory_order_acq_rel);
+        clockPos_.store(pos, std::memory_order_relaxed);
+        clockNanos_.store((int64_t) ts.tv_sec * 1000000000LL + ts.tv_nsec, std::memory_order_relaxed);
+        clockSeq_.fetch_add(1, std::memory_order_acq_rel);
+    }
     const double msPerFrame = 1000.0 / sampleRate_;
 
     for (int offset = 0; offset < numFrames; offset += kChunkFrames) {

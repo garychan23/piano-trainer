@@ -21,3 +21,4 @@ include(":core:import")     // MusicXML / MXL / MIDI import (pure Kotlin). OMR c
 include(":core:input")      // NoteInput interface shared by MIDI and mic input (pure Kotlin)
 include(":core:game")       // Timeline, keyboard layout, falling-notes viewport (pure Kotlin)
 include(":playback")        // Native SoundFont synth (TinySoundFont + Oboe) and transport
+include(":midi")            // Bluetooth LE and USB MIDI input (FP-90X)

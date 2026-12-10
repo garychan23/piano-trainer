@@ -3,7 +3,9 @@ package com.pianotrainer.app
 import android.app.Application
 import androidx.room.Room
 import com.pianotrainer.app.data.AppDatabase
+import com.pianotrainer.app.data.SettingsStore
 import com.pianotrainer.app.data.SongRepository
+import com.pianotrainer.midi.MidiConnectionManager
 import com.pianotrainer.playback.Player
 import com.pianotrainer.playback.SoundFontInstaller
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +23,13 @@ class PianoApplication : Application() {
     lateinit var repository: SongRepository
         private set
 
+    lateinit var settings: SettingsStore
+        private set
+
+    /** Bluetooth / USB MIDI connection to the piano, shared by every screen. */
+    lateinit var midi: MidiConnectionManager
+        private set
+
     /** One audio engine for the whole app, created once the SoundFont is on disk. */
     lateinit var player: Deferred<Player?>
         private set
@@ -31,9 +40,19 @@ class PianoApplication : Application() {
         val db = Room.databaseBuilder(this, AppDatabase::class.java, "piano.db").build()
         repository = SongRepository(this, db.songDao())
         appScope.launch { runCatching { repository.seedBundledSongs() } }
+        settings = SettingsStore(this)
+        midi = MidiConnectionManager(this, appScope)
         player = appScope.async(Dispatchers.IO) {
             runCatching { Player.create(SoundFontInstaller.install(this@PianoApplication).absolutePath) }.getOrNull()
         }
+        // Keep the engines in step with calibration.
+        appScope.launch {
+            settings.settings.collect { s ->
+                midi.inputOffsetMs = s.midiOffsetMs
+                player.await()?.outputLatencyAdjustMs = s.outputLatencyAdjustMs
+            }
+        }
+        midi.autoConnect()
     }
 
     /** File holding the last crash's stack trace, shown once on the next launch so it can be shared. */

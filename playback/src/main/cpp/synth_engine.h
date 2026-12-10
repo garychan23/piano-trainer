@@ -81,6 +81,12 @@ public:
     void liveNoteOff(int channel, int key);
 
     double positionMs() const { return positionMs_.load(); }
+    /**
+     * Consistent snapshot of the song clock: song position at the start of the most recent
+     * audio buffer, the CLOCK_MONOTONIC time (ns, same base as System.nanoTime) that buffer was
+     * rendered, the speed, and whether it is playing.
+     */
+    void clock(double out[4]) const;
     bool isPlaying() const { return playing_.load(); }
     /** Output latency (ms) reported by the audio HAL, or -1 if unknown. */
     double outputLatencyMs();
@@ -103,7 +109,11 @@ private:
     double songLengthMs_ = 0.0;
 
     std::atomic<double> positionMs_{0.0};
-    std::atomic<double> pendingSeek_{-1.0};
+    std::atomic<double> pendingSeek_{kNoSeek};
+    static constexpr double kNoSeek = -1.0e12;
+    std::atomic<uint32_t> clockSeq_{0};
+    std::atomic<double> clockPos_{0.0};
+    std::atomic<int64_t> clockNanos_{0};
     std::atomic<bool> playing_{false};
     std::atomic<float> speed_{1.0f};
     std::atomic<int> muteMask_{0};

@@ -55,11 +55,40 @@ class Player internal constructor(private val synth: NativeSynth) {
         synth.setMuteMask(0)
     }
 
-    /** Current song position in ms (100 % speed timeline), straight from the audio thread. */
+    /** Current song position in ms (100 % speed timeline) of the audio being rendered right now. */
     fun positionMs(): Double = synth.positionMs()
 
-    /** Audio output latency; the screen draws this far behind the synth clock so visuals match what you hear. */
-    fun outputLatencyMs(): Double = synth.outputLatencyMs().takeIf { it >= 0 } ?: 0.0
+    /** Extra output delay measured by calibration (e.g. Bluetooth headphones), added to the HAL estimate. */
+    @Volatile var outputLatencyAdjustMs: Double = 0.0
+
+    private var cachedHalLatencyMs = 0.0
+    private var halLatencyCheckedAt = 0L
+
+    /** Total output latency: what the audio system reports plus the calibrated adjustment. */
+    fun outputLatencyMs(): Double {
+        val now = System.nanoTime()
+        if (now - halLatencyCheckedAt > 1_000_000_000L) { // the HAL query isn't free; refresh once a second
+            synth.outputLatencyMs().takeIf { it >= 0 }?.let { cachedHalLatencyMs = it }
+            halLatencyCheckedAt = now
+        }
+        return (cachedHalLatencyMs + outputLatencyAdjustMs).coerceAtLeast(0.0)
+    }
+
+    private val clockBuf = DoubleArray(4)
+
+    /**
+     * Song time (ms) that is *audible* at the System.nanoTime() instant [nanos]. Used both to
+     * draw the falling notes in sync with the sound and to place played notes on the song timeline.
+     */
+    fun heardSongMsAt(nanos: Long): Double {
+        synth.clock(clockBuf)
+        val pos = clockBuf[0]
+        if (clockBuf[3] == 0.0) return pos - outputLatencyMs() * clockBuf[2]
+        val elapsedMs = (nanos - clockBuf[1].toLong()) / 1e6
+        return pos + (elapsedMs - outputLatencyMs()) * clockBuf[2]
+    }
+
+    fun heardNowMs(): Double = heardSongMsAt(System.nanoTime())
 
     fun isPlayingNow(): Boolean = synth.isPlaying()
 
@@ -82,7 +111,8 @@ class Player internal constructor(private val synth: NativeSynth) {
 
     fun togglePlay() = if (_state.value.playing && synth.isPlaying()) pause() else play()
 
-    fun seek(ms: Double) = synth.seek(ms.coerceAtLeast(0.0))
+    /** Negative positions give a lead-in before the first note. */
+    fun seek(ms: Double) = synth.seek(ms.coerceAtLeast(-10_000.0))
 
     fun restart() {
         val start = _state.value.loop?.let { timeline?.measureStartMs?.get(it.first) } ?: 0.0

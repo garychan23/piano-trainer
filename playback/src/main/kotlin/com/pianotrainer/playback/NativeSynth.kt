@@ -19,6 +19,7 @@ internal class NativeSynth private constructor(private var handle: Long) {
     fun positionMs(): Double = nativePosition(handle)
     fun isPlaying(): Boolean = nativeIsPlaying(handle)
     fun outputLatencyMs(): Double = nativeOutputLatency(handle)
+    fun clock(out: DoubleArray) = nativeClock(handle, out)
 
     fun release() {
         if (handle != 0L) {
@@ -42,6 +43,7 @@ internal class NativeSynth private constructor(private var handle: Long) {
     private external fun nativePosition(h: Long): Double
     private external fun nativeIsPlaying(h: Long): Boolean
     private external fun nativeOutputLatency(h: Long): Double
+    private external fun nativeClock(h: Long, out: DoubleArray)
 
     companion object {
         init {

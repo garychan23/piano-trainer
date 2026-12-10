@@ -13,6 +13,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pianotrainer.app.ui.library.LibraryScreen
+import com.pianotrainer.app.ui.settings.CalibrationScreen
+import com.pianotrainer.app.ui.settings.SettingsScreen
 import com.pianotrainer.app.ui.song.SongScreen
 import com.pianotrainer.app.ui.theme.PianoTheme
 
@@ -33,10 +35,21 @@ class MainActivity : ComponentActivity() {
                             pendingImport = pendingImport.value,
                             onPendingImportHandled = { pendingImport.value = null },
                             onOpenSong = { id -> nav.navigate("song/$id") },
+                            onOpenSettings = { nav.navigate("settings") },
                         )
                     }
                     composable("song/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                        SongScreen(songId = entry.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
+                        SongScreen(
+                            songId = entry.arguments!!.getLong("id"),
+                            onBack = { nav.popBackStack() },
+                            onOpenSettings = { nav.navigate("settings") },
+                        )
+                    }
+                    composable("settings") {
+                        SettingsScreen(onBack = { nav.popBackStack() }, onCalibrate = { nav.navigate("calibrate") })
+                    }
+                    composable("calibrate") {
+                        CalibrationScreen(onBack = { nav.popBackStack() })
                     }
                 }
             }

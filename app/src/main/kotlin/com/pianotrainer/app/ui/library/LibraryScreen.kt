@@ -21,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Piano
+import com.pianotrainer.input.InputState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -70,6 +72,7 @@ fun LibraryScreen(
     pendingImport: Uri?,
     onPendingImportHandled: () -> Unit,
     onOpenSong: (Long) -> Unit,
+    onOpenSettings: () -> Unit,
     vm: LibraryViewModel = viewModel(),
 ) {
     val songs by vm.songs.collectAsStateWithLifecycle()
@@ -98,7 +101,33 @@ fun LibraryScreen(
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Piano Trainer", fontWeight = FontWeight.Bold) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Piano Trainer", fontWeight = FontWeight.Bold) },
+                actions = {
+                    val midiState by app.midi.state.collectAsStateWithLifecycle()
+                    TextButton(onClick = onOpenSettings) {
+                        Icon(
+                            Icons.Default.Piano, null,
+                            tint = when (midiState) {
+                                is InputState.Connected -> PianoColors.Perfect
+                                is InputState.Connecting -> PianoColors.Good
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when (val st = midiState) {
+                                is InputState.Connected -> st.name
+                                is InputState.Connecting -> "Connecting…"
+                                else -> "Connect piano"
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(

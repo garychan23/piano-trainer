@@ -51,6 +51,9 @@ interface SongDao {
     @Query("DELETE FROM songs WHERE id = :id")
     suspend fun delete(id: Long)
 
+    @Query("UPDATE songs SET bestScore = :score WHERE id = :id AND (bestScore IS NULL OR bestScore < :score)")
+    suspend fun updateBestScore(id: Long, score: Int)
+
     @Query("UPDATE songs SET lastPlayedAt = :time, progress = MAX(progress, :progress) WHERE id = :id")
     suspend fun markPlayed(id: Long, time: Long, progress: Float)
 }

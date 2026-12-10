@@ -64,6 +64,8 @@ class SongRepository(private val context: Context, private val dao: SongDao) {
         dao.delete(entity.id)
     }
 
+    suspend fun updateBestScore(id: Long, score: Int) = dao.updateBestScore(id, score)
+
     suspend fun markPlayed(id: Long, progress: Float) = dao.markPlayed(id, System.currentTimeMillis(), progress.coerceIn(0f, 1f))
 
     private fun displayName(uri: Uri): String? =

@@ -14,6 +14,6 @@ kotlin {
 dependencies {
     api(project(":core:model"))
     api(project(":core:input"))
+    implementation(project(":core:import"))
     testImplementation(libs.junit)
-    testImplementation(project(":core:import"))
 }

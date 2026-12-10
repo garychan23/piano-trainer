@@ -1,0 +1,186 @@
+package com.pianotrainer.app.ui.settings
+
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pianotrainer.app.PianoApplication
+import com.pianotrainer.app.ui.theme.PianoColors
+import com.pianotrainer.input.InputState
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(onBack: () -> Unit, onCalibrate: () -> Unit) {
+    val app = LocalContext.current.applicationContext as PianoApplication
+    val midi = app.midi
+    val state by midi.state.collectAsStateWithLifecycle()
+    val scanning by midi.scanning.collectAsStateWithLifecycle()
+    val found by midi.scanResults.collectAsStateWithLifecycle()
+    val usb by midi.usbDevices.collectAsStateWithLifecycle()
+    val settings by app.settings.settings.collectAsStateWithLifecycle()
+    // Bumped after permission / Bluetooth prompts so the screen re-reads their state.
+    var refresh by remember { mutableIntStateOf(0) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refresh++
+        if (midi.hasPermissions()) { if (midi.isBluetoothOn) midi.startScan() }
+    }
+    val enableBt = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refresh++
+        if (midi.isBluetoothOn) midi.startScan()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Piano & settings") },
+                navigationIcon = { IconButton(onClick = { midi.stopScan(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            @Suppress("UNUSED_EXPRESSION") refresh
+
+            // ---------------- Connection
+            Text("Piano connection", style = MaterialTheme.typography.titleMedium)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val (label, color) = when (val st = state) {
+                        is InputState.Connected -> "Connected to ${st.name}" to PianoColors.Perfect
+                        is InputState.Connecting -> "Connecting to ${st.name}…" to PianoColors.Good
+                        is InputState.Failed -> st.reason + (midi.remembered?.let { " · retrying ${it.name}" } ?: "") to PianoColors.Miss
+                        InputState.Disconnected -> "Not connected" to MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Text(label, color = color, fontWeight = FontWeight.SemiBold)
+                    midi.remembered?.let { r ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Remembered: ${r.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            if (state !is InputState.Connected) TextButton(onClick = { midi.connectBluetooth(r.address, r.name) }) { Text("Reconnect") }
+                            TextButton(onClick = { midi.disconnect(forget = true) }) { Text("Forget") }
+                        }
+                    }
+                    if (!midi.isMidiSupported) Text("This phone doesn't support MIDI.", color = PianoColors.Miss)
+                }
+            }
+
+            when {
+                !midi.hasPermissions() -> {
+                    Text("To find your FP-90X over Bluetooth, allow access to nearby devices.", style = MaterialTheme.typography.bodyMedium)
+                    Button(onClick = { permissionLauncher.launch(midi.requiredPermissions()) }) { Text("Allow Bluetooth access") }
+                }
+                !midi.isBluetoothOn -> {
+                    Text("Bluetooth is off.", style = MaterialTheme.typography.bodyMedium)
+                    @Suppress("MissingPermission")
+                    Button(onClick = { enableBt.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }) { Text("Turn on Bluetooth") }
+                }
+                else -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { if (scanning) midi.stopScan() else midi.startScan() }) { Text(if (scanning) "Stop searching" else "Search for pianos") }
+                        if (scanning) { Spacer(Modifier.width(12.dp)); CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+                    }
+                    Text(
+                        "On the FP-90X, turn Bluetooth on (press the Bluetooth button) and keep the piano close. " +
+                            "Connect here in the app, not in Android's Bluetooth settings.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    found.forEach { d ->
+                        DeviceRow(Icons.Default.Bluetooth, d.name, "Signal ${d.rssi} dBm") { midi.connectBluetooth(d.address, d.name) }
+                    }
+                    if (!scanning && found.isEmpty()) Text("No Bluetooth MIDI devices found yet.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            usb.forEach { d -> DeviceRow(Icons.Default.Usb, d.name, "USB MIDI") { midi.connectUsb(d) } }
+            if (state is InputState.Connected) OutlinedButton(onClick = { midi.disconnect() }) { Text("Disconnect") }
+
+            HorizontalDivider()
+
+            // ---------------- Calibration
+            Text("Latency calibration", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Sound delay adjustment: ${settings.outputLatencyAdjustMs.roundToInt()} ms · " +
+                    "Piano input delay: ${if (settings.midiCalibrated) "${settings.midiOffsetMs.roundToInt()} ms" else "not measured"}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(onClick = onCalibrate) { Text("Calibrate") }
+
+            HorizontalDivider()
+
+            // ---------------- Scoring
+            Text("Timing windows", style = MaterialTheme.typography.titleMedium)
+            Text("Perfect: ±${settings.perfectMs.roundToInt()} ms")
+            Slider(
+                value = settings.perfectMs.toFloat(), valueRange = 20f..100f, steps = 15,
+                onValueChange = { v -> app.settings.update { it.copy(perfectMs = v.toDouble(), goodMs = maxOf(it.goodMs, v.toDouble())) } },
+            )
+            Text("Good: ±${settings.goodMs.roundToInt()} ms")
+            Slider(
+                value = settings.goodMs.toFloat(), valueRange = 50f..250f, steps = 39,
+                onValueChange = { v -> app.settings.update { it.copy(goodMs = v.toDouble(), perfectMs = minOf(it.perfectMs, v.toDouble())) } },
+            )
+            TextButton(onClick = { app.settings.update { it.copy(perfectMs = 50.0, goodMs = 100.0) } }) { Text("Reset to 50 / 100 ms") }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun DeviceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, detail: String, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, fontWeight = FontWeight.SemiBold)
+                Text(detail, style = MaterialTheme.typography.bodySmall)
+            }
+            Text("Connect", color = PianoColors.RightHand)
+        }
+    }
+}

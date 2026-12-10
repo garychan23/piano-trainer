@@ -25,6 +25,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
 import com.pianotrainer.app.ui.theme.PianoColors
+import androidx.compose.ui.text.font.FontWeight
+import com.pianotrainer.game.Judgement
 import com.pianotrainer.game.KeyboardLayout
 import com.pianotrainer.game.Timeline
 import com.pianotrainer.model.Hand
@@ -43,6 +45,8 @@ fun FallingNotesView(
     modifier: Modifier = Modifier,
     /** How much song time is visible above the keyboard. */
     lookAheadMs: Double = 2500.0,
+    /** Game mode: colours notes by judgement and shows the keys you're holding. */
+    session: GameSession? = null,
 ) {
     var frame by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
@@ -52,6 +56,7 @@ fun FallingNotesView(
     val labelStyle = remember { TextStyle(color = Color(0xFF8A93A8), fontSize = 11.sp) }
     val keyLabelStyle = remember { TextStyle(color = Color(0xFF6B7280), fontSize = 10.sp) }
     val activeKeys = remember { HashMap<Int, Hand>() }
+    val popupStyle = remember { TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold) }
 
     Canvas(
         modifier.pointerInput(keyboard) {
@@ -70,7 +75,7 @@ fun FallingNotesView(
     ) {
         @Suppress("UNUSED_EXPRESSION") frame // subscribe this draw pass to the frame clock
 
-        val now = player.positionMs() - player.outputLatencyMs()
+        val now = player.heardNowMs()
         val w = size.width
         val kbHeight = size.height * KEYBOARD_FRACTION
         val kbTop = size.height - kbHeight
@@ -118,7 +123,15 @@ fun FallingNotesView(
                     Hand.RIGHT -> if (black) PianoColors.RightHandDark else PianoColors.RightHand
                     Hand.LEFT -> if (black) PianoColors.LeftHandDark else PianoColors.LeftHand
                 }
-                val color = if (active) lerpWhite(base, 0.35f) else base
+                val judged = session?.engine?.judgements?.get(n.index) ?: -1
+                val color = when {
+                    session != null && !session.engine.isScored(n.index) -> base.copy(alpha = 0.35f) // the app plays this hand
+                    judged == Judgement.PERFECT.ordinal -> PianoColors.Perfect
+                    judged == Judgement.GOOD.ordinal -> PianoColors.Good
+                    judged == Judgement.MISS.ordinal -> PianoColors.Miss
+                    active -> lerpWhite(base, 0.35f)
+                    else -> base
+                }
                 drawRoundRect(color, Offset(x + 2f, top), Size(kw - 4f, (bottom - top).coerceAtLeast(6f)), radius)
             }
         }
@@ -128,7 +141,23 @@ fun FallingNotesView(
             Brush.verticalGradient(listOf(Color.Transparent, PianoColors.HitLine.copy(alpha = 0.35f)), startY = kbTop - 24f, endY = kbTop),
             topLeft = Offset(0f, kbTop - 24f), size = Size(w, 24f),
         )
-        drawKeyboard(keyboard, kbTop, kbHeight, activeKeys, textMeasurer, keyLabelStyle)
+        drawKeyboard(keyboard, kbTop, kbHeight, activeKeys, textMeasurer, keyLabelStyle, session?.pressedKeys)
+
+        // Judgement popup just above the hit line, fading out over 600 ms.
+        session?.engine?.let { e ->
+            val j = e.lastJudgement
+            val age = now - e.lastJudgementAtMs
+            if (j != null && age in 0.0..600.0) {
+                val (text, color) = when (j) {
+                    Judgement.PERFECT -> "Perfect" to PianoColors.Perfect
+                    Judgement.GOOD -> "Good" to PianoColors.Good
+                    Judgement.MISS -> "Miss" to PianoColors.Miss
+                }
+                val layout = textMeasurer.measure(text, popupStyle.copy(color = color.copy(alpha = (1.0 - age / 600.0).toFloat())))
+                val y = kbTop - 60f - (age / 600.0 * 30).toFloat()
+                if (y >= 0f) drawText(layout, topLeft = Offset((w - layout.size.width) / 2f, y))
+            }
+        }
     }
 }
 
@@ -155,6 +184,7 @@ private fun DrawScope.drawKeyboard(
     active: Map<Int, Hand>,
     textMeasurer: androidx.compose.ui.text.TextMeasurer,
     labelStyle: TextStyle,
+    pressed: Set<Int>?,
 ) {
     val w = size.width
     drawRect(Color.Black, Offset(0f, top), Size(w, height))
@@ -168,6 +198,9 @@ private fun DrawScope.drawKeyboard(
             null -> PianoColors.WhiteKey
         }
         drawRoundRect(color, Offset(x + 1f, top + 2f), Size(kw - 2f, height - 3f), CornerRadius(4f, 4f))
+        if (pressed != null && p in pressed) {
+            drawRoundRect(PianoColors.Pressed, Offset(x + 1f, top + height * 0.7f), Size(kw - 2f, height * 0.3f - 1f), CornerRadius(4f, 4f))
+        }
         if (p % 12 == 0) {
             val label = textMeasurer.measure(Pitch.name(p), labelStyle)
             drawText(label, topLeft = Offset(x + (kw - label.size.width) / 2f, top + height - label.size.height - 4f))
@@ -182,6 +215,9 @@ private fun DrawScope.drawKeyboard(
             null -> PianoColors.BlackKey
         }
         drawRoundRect(color, Offset(kb.keyLeft(p) * w, top), Size(kb.keyWidth(p) * w, bh), CornerRadius(3f, 3f))
+        if (pressed != null && p in pressed) {
+            drawRoundRect(PianoColors.Pressed, Offset(kb.keyLeft(p) * w, top + bh * 0.6f), Size(kb.keyWidth(p) * w, bh * 0.4f), CornerRadius(3f, 3f))
+        }
     }
 }
 

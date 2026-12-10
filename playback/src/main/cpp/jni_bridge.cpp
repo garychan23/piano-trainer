@@ -51,4 +51,10 @@ JNIEXPORT jdouble JNICALL Java_com_pianotrainer_playback_NativeSynth_nativePosit
 JNIEXPORT jboolean JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeIsPlaying(JNIEnv*, jobject, jlong h) { return engine(h)->isPlaying(); }
 JNIEXPORT jdouble JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeOutputLatency(JNIEnv*, jobject, jlong h) { return engine(h)->outputLatencyMs(); }
 
+JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeClock(JNIEnv* env, jobject, jlong h, jdoubleArray out) {
+    double v[4];
+    engine(h)->clock(v);
+    env->SetDoubleArrayRegion(out, 0, 4, v);
+}
+
 }  // extern "C"

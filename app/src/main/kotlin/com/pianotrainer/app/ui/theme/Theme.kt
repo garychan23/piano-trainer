@@ -17,6 +17,10 @@ object PianoColors {
     val WhiteKey = Color(0xFFF4F4F4)
     val BlackKey = Color(0xFF151821)
     val HitLine = Color(0xFFE53935)
+    val Perfect = Color(0xFF66BB6A)
+    val Good = Color(0xFFD4E157)
+    val Miss = Color(0xFFEF5350)
+    val Pressed = Color(0xFFAB47BC)
 }
 
 private val scheme = darkColorScheme(

@@ -1,4 +1,4 @@
-# Piano Trainer (milestone 1)
+# Piano Trainer (milestone 2)
 
 Android app (Kotlin, Jetpack Compose, min SDK 26) that turns sheet music into a falling-notes
 practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-notes view and playback.
@@ -17,13 +17,30 @@ practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-n
 - Controls: play/pause, restart, tempo 25–150 %, mute right/left hand, metronome, loop a range of bars,
   seek bar (snaps to bar starts).
 
+## What milestone 2 adds
+- **Piano connection** (Piano & settings): Bluetooth LE MIDI scan for the FP-90X, connect, remember it,
+  reconnect automatically after drop-outs (2 s → 30 s back-off), USB MIDI as an alternative (auto-connects
+  when plugged in). Permissions: BLUETOOTH_SCAN/CONNECT on Android 12+, location on 11 and older.
+- **Play mode** on the song screen: notes are scored as you play them on the piano. Perfect ±50 ms,
+  Good ±100 ms (adjustable), wrong pitch = miss, extra notes counted separately. Notes turn green/yellow/red,
+  keys you hold light up purple, accuracy and combo show top right. "You play R / L" lets the app play the
+  other hand.
+- **End-of-song summary**: accuracy, early/late tendency, hardest bars, dynamics comparison (MIDI velocity
+  vs the score's dynamics). Full runs from the start save a best score to the library.
+- **Calibration**: (1) sound vs picture slider for output delay (Bluetooth headphones), (2) piano timing,
+  where you play along with 16 clicks and the median delay is stored and removed from every note.
+- Timing uses the audio clock: the native engine publishes (song position, CLOCK_MONOTONIC time) for each
+  audio buffer, so MIDI timestamps map onto the song timeline exactly.
+- Test harness: `PerformanceReplay` feeds recorded MIDI performances through the same byte parser and scorer.
+
 ## Project layout
 | Module | What it holds |
 |---|---|
 | `core/model` | `Song`, `Note`, `Measure`, `TempoMap` (beats ⇄ ms), pitch helpers. Pure Kotlin. |
 | `core/import` | `MusicXmlParser`, `MidiFileParser`, `SongImporter` (format detection, .mxl). Pure Kotlin. OMR client joins here in M4. |
-| `core/input` | `NoteInput` interface shared by MIDI (M2) and microphone (M5) input. |
-| `core/game` | `Timeline` (song → ms events, metronome beats), `KeyboardLayout`. Scoring joins here in M2. |
+| `core/input` | `NoteInput` interface (MIDI now, microphone in M5) and the raw MIDI byte parser. |
+| `core/game` | `Timeline`, `KeyboardLayout`, `ScoringEngine` and the `PerformanceReplay` test harness. |
+| `midi` | Bluetooth LE / USB MIDI connection manager and `MidiNoteInput`. |
 | `playback` | Native synth (C++: TinySoundFont + Oboe) and the Kotlin `Player` transport. |
 | `app` | Compose UI, view models, Room database. |
 | `tools/make_bundled_songs.py` | Generates the bundled MusicXML songs. |
