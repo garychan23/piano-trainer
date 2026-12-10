@@ -61,6 +61,8 @@ class MusicXmlParser {
     private class WrittenMeasure(val index: Int) {
         var number: String = (index + 1).toString()
         var implicit = false
+        /** OMR confidence written by the PC converter as an invisible <other-direction>. */
+        var confidence: Float? = null
         var contentLength = 0.0
         var timeSignature = TimeSignature.COMMON
         var keySignature = KeySignature(0)
@@ -194,6 +196,11 @@ class MusicXmlParser {
             parseSound(s, pos, wm)
         }
         for (dt in dir.children("direction-type")) {
+            dt.child("other-direction")?.text()?.trim()?.let { t ->
+                if (t.startsWith("omr-confidence ")) {
+                    t.removePrefix("omr-confidence ").toFloatOrNull()?.let { wm.confidence = it.coerceIn(0f, 1f) }
+                }
+            }
             dt.child("dynamics")?.childElements()?.firstOrNull()?.let { d ->
                 val text = if (d.tagName == "other-dynamics") d.text() else d.tagName
                 DYNAMIC_VELOCITY[text]?.let { vel ->
@@ -351,6 +358,7 @@ class MusicXmlParser {
                 durationBeats = wm.length,
                 timeSignature = wm.timeSignature,
                 keySignature = wm.keySignature,
+                confidence = wm.confidence,
             )
             wm.events.forEach { events += AbsEvent(it, beat + it.pos, perfIndex) }
             wm.tempos.forEach { (pos, bpm) -> tempos += TempoChange(beat + pos, bpm) }

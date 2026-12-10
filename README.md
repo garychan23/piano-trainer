@@ -1,4 +1,4 @@
-# Piano Trainer (milestone 3)
+# Piano Trainer (milestone 4)
 
 Android app (Kotlin, Jetpack Compose, min SDK 26) that turns sheet music into a falling-notes
 practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-notes view and playback.
@@ -6,7 +6,7 @@ practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-n
 ## What works in M1
 - Song library (Room) with 3 built-in public-domain songs: Ode to Joy, Twinkle Twinkle, Minuet in G.
 - Import MusicXML (`.musicxml`, `.xml`), compressed MusicXML (`.mxl`) and MIDI (`.mid`) via the
-  Import button or "Open with" from the Files app. PDF import comes in milestone 4.
+  Import button or "Open with" from the Files app.
 - Parser handles chords, rests, multiple voices (backup/forward), ties, key/time signatures,
   tempo markings, dynamics (mapped to velocity), repeats with 1st/2nd endings, D.C./D.S./Fine/Coda.
 - Falling-notes screen (landscape, full screen): notes fall onto an on-screen keyboard zoomed to the
@@ -44,17 +44,33 @@ practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-n
 - Hand practice: in Play, "You play R / L" makes the app play the other hand (through the phone or piano).
 - Native sequencer host test: `playback/src/test/native/run.sh` (stub Oboe, real TinySoundFont).
 
+## What milestone 4 adds
+- **PDF import** through the converter on the PC (`tools/omr`, see its README): Audiveris recognition,
+  OpenCV clean-up for scanned pages, and a confidence score for every measure checked against the
+  noteheads the PDF actually prints. Three ways in: send a PDF from the phone to the PC over Wi-Fi
+  (Settings → PDF converter), import a converted `.pianoscore.zip`, or import a whole
+  `Piano Trainer library.zip` made by `convert-sheet-music.bat`.
+- **Correction editor** (Check / Edit on a converted song's card): the original page beside the
+  recognised notes, measure by measure. Low-confidence bars are red in the bar strip with the reason
+  ("found 7 of the 9 notes printed here"); "To check ▶" jumps between them and "Looks right" marks one
+  done. Tap a note to change its pitch (semitone or octave), length, position or hand, or delete it;
+  "Add notes" then tap the grid to add. Set the tempo, undo, and play or loop the bar you're on.
+  Fixes are saved immediately in `corrections.json` next to the score and applied whenever the song
+  loads, so each bar only needs fixing once (and a repeat of a bar is fixed everywhere it's played).
+- MusicXML and MIDI import still work as before.
+
 ## Project layout
 | Module | What it holds |
 |---|---|
-| `core/model` | `Song`, `Note`, `Measure`, `TempoMap` (beats ⇄ ms), pitch helpers. Pure Kotlin. |
-| `core/import` | `MusicXmlParser`, `MidiFileParser`, `SongImporter` (format detection, .mxl). Pure Kotlin. OMR client joins here in M4. |
+| `core/model` | `Song`, `Note`, `Measure`, `TempoMap` (beats ⇄ ms), pitch helpers, `ScoreCorrections` (editor fixes). Pure Kotlin. |
+| `core/import` | `MusicXmlParser`, `MidiFileParser`, `SongImporter` (format detection, .mxl). Pure Kotlin. Reads the converter's per-measure confidence. |
 | `core/input` | `NoteInput` interface (MIDI now, microphone in M5) and the raw MIDI byte parser. |
 | `core/game` | `Timeline`, `KeyboardLayout`, `ScoringEngine` and the `PerformanceReplay` test harness. |
 | `midi` | Bluetooth LE / USB MIDI connection manager and `MidiNoteInput`. |
 | `playback` | Native synth (C++: TinySoundFont + Oboe) and the Kotlin `Player` transport. |
 | `app` | Compose UI, view models, Room database. |
 | `tools/make_bundled_songs.py` | Generates the bundled MusicXML songs. |
+| `tools/omr` | The PC converter (Python): `convert`, `batch`, `serve` for the phone, `bench` for engine comparison. |
 
 ## Build
 Open the folder in Android Studio (Ladybug or newer) and run, or from a terminal:

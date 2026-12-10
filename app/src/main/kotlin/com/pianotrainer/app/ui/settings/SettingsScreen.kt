@@ -39,6 +39,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import com.pianotrainer.app.data.ConverterClient
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -165,6 +173,11 @@ fun SettingsScreen(onBack: () -> Unit, onCalibrate: () -> Unit) {
                 onValueChange = { v -> app.settings.update { it.copy(goodMs = v.toDouble(), perfectMs = minOf(it.perfectMs, v.toDouble())) } },
             )
             TextButton(onClick = { app.settings.update { it.copy(perfectMs = 50.0, goodMs = 100.0) } }) { Text("Reset to 50 / 100 ms") }
+
+            HorizontalDivider()
+
+            // ---------------- PDF converter
+            ConverterSection(settings.converterAddress) { addr -> app.settings.update { it.copy(converterAddress = addr) } }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -183,4 +196,40 @@ private fun DeviceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, nam
             Text("Connect", color = PianoColors.RightHand)
         }
     }
+}
+
+@Composable
+private fun ConverterSection(saved: String, onSave: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var text by rememberSaveable(saved) { mutableStateOf(saved) }
+    var status by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    Text("PDF converter on your PC", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "PDFs are converted on your PC. Run the converter there (start-converter.bat) and type the address it shows, " +
+            "like 192.168.1.20:8765. The phone must be on the same Wi-Fi.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedTextField(
+        value = text, onValueChange = { text = it; status = null },
+        label = { Text("PC address") }, placeholder = { Text("192.168.1.20:8765") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Button(enabled = !testing && text.isNotBlank(), onClick = {
+            onSave(text.trim())
+            testing = true
+            scope.launch {
+                status = try {
+                    "Connected to converter ${ConverterClient.ping(text)}" to true
+                } catch (e: Exception) {
+                    (e.message ?: "Couldn't connect") to false
+                }
+                testing = false
+            }
+        }) { Text("Save and test") }
+        if (testing) { Spacer(Modifier.width(12.dp)); CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+    }
+    status?.let { (msg, ok) -> Text(msg, color = if (ok) PianoColors.Perfect else PianoColors.Miss, style = MaterialTheme.typography.bodySmall) }
 }

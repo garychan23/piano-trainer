@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The PDF converter runs on the PC on the home network over plain HTTP (there's no
+     certificate for a LAN address), so allow cleartext. The app talks to nothing else. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

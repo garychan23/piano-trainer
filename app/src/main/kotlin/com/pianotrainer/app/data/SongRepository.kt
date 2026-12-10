@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.pianotrainer.importer.ImportException
 import com.pianotrainer.importer.SongImporter
+import com.pianotrainer.model.ScoreCorrections
 import com.pianotrainer.model.Song
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -12,7 +13,21 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-class SongRepository(private val context: Context, private val dao: SongDao) {
+/** What the correction editor needs for one converted song. */
+class OmrSongData(
+    val entity: SongEntity,
+    val dir: File,
+    val layout: OmrLayout,
+    /** As recognised, with per-measure confidence, before any corrections. */
+    val recognised: Song,
+    val corrections: ScoreCorrections,
+)
+
+class SongRepository(
+    private val context: Context,
+    private val dao: SongDao,
+    private val settings: SettingsStore,
+) {
 
     private val songsDir = File(context.filesDir, "songs").apply { mkdirs() }
 
@@ -29,27 +44,98 @@ class SongRepository(private val context: Context, private val dao: SongDao) {
         }
     }
 
-    /** Copies a picked file into app storage after checking it parses. Returns the new song id. */
-    suspend fun import(uri: Uri): Long = withContext(Dispatchers.IO) {
+    /**
+     * Imports one picked file and returns the ids of the songs added (a library pack adds several).
+     * PDFs go to the converter on the PC; score packages and library packs from the converter are
+     * unpacked; MusicXML and MIDI are copied in as before. [progress] gets short status lines.
+     */
+    suspend fun import(uri: Uri, progress: (String) -> Unit = {}): List<Long> = withContext(Dispatchers.IO) {
         val name = displayName(uri) ?: "Imported song"
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw ImportException("Couldn't open $name")
-        if (bytes.size > 20 * 1024 * 1024) throw ImportException("$name is too large")
-        if (name.lowercase().endsWith(".pdf") || (bytes.size > 4 && String(bytes, 0, 4) == "%PDF")) {
-            throw ImportException("PDF import arrives in milestone 4. For now, import MusicXML (.musicxml, .xml, .mxl) or MIDI (.mid).")
+        if (bytes.size > 200 * 1024 * 1024) throw ImportException("$name is too large")
+        val isPdf = bytes.size > 4 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "%PDF"
+        when {
+            isPdf || name.lowercase().endsWith(".pdf") -> {
+                progress("Converting $name on your PC… (usually under a minute)")
+                val pkg = ConverterClient.convert(settings.settings.value.converterAddress, name, bytes)
+                listOfNotNull(importPackage(pkg, name.substringBeforeLast('.')))
+            }
+            OmrLayout.isPackage(bytes) -> listOfNotNull(importPackage(bytes, name.substringBefore(".pianoscore")))
+            OmrLayout.packEntries(bytes).isNotEmpty() -> {
+                val entries = OmrLayout.unzip(bytes).filterKeys { it.endsWith(".pianoscore.zip") }
+                var done = 0
+                entries.mapNotNull { (entry, data) ->
+                    progress("Adding songs… ${++done} of ${entries.size}")
+                    runCatching { importPackage(data, entry.substringAfterLast('/').substringBefore(".pianoscore")) }.getOrNull()
+                }
+            }
+            else -> {
+                if (bytes.size > 20 * 1024 * 1024) throw ImportException("$name is too large")
+                val format = SongImporter.detect(name, bytes)
+                val song = SongImporter.import(name, bytes)
+                if (song.notes.isEmpty()) throw ImportException("$name doesn't contain any notes")
+                val ext = when (format.name) { "MIDI" -> "mid"; "MXL" -> "mxl"; else -> "musicxml" }
+                val file = File(songsDir, "${UUID.randomUUID()}.$ext")
+                file.writeBytes(bytes)
+                listOf(dao.insert(song.toEntity(format = format.name, location = file.absolutePath, bundled = false)))
+            }
         }
-        val format = SongImporter.detect(name, bytes)
-        val song = SongImporter.import(name, bytes)
-        if (song.notes.isEmpty()) throw ImportException("$name doesn't contain any notes")
-        val ext = when (format.name) { "MIDI" -> "mid"; "MXL" -> "mxl"; else -> "musicxml" }
-        val file = File(songsDir, "${UUID.randomUUID()}.$ext")
-        file.writeBytes(bytes)
-        dao.insert(song.toEntity(format = format.name, location = file.absolutePath, bundled = false))
+    }
+
+    /** Unpacks a converter package into its own folder. Returns null if that song is already in the library. */
+    private suspend fun importPackage(bytes: ByteArray, fallbackTitle: String): Long? {
+        val dir = File(songsDir, UUID.randomUUID().toString())
+        try {
+            OmrLayout.extractTo(bytes, dir)
+            val layout = OmrLayout.read(dir)
+            val title = layout.title.ifBlank { fallbackTitle }
+            if (dao.countByTitle(title) > 0) { dir.deleteRecursively(); return null }
+            val song = readOmrSong(dir, layout).copy(title = title)
+            if (song.notes.isEmpty()) throw ImportException("No notes were recognised in $title")
+            val low = layout.measures.count { it.confidence < layout.lowThreshold }
+            return dao.insert(song.toEntity(format = FORMAT_OMR, location = dir.absolutePath, bundled = false)
+                .copy(reviewCount = low))
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            throw if (e is ImportException) e else ImportException("Couldn't read the converted score: ${e.message}", e)
+        }
+    }
+
+    /** The recognised score with each measure's confidence from layout.json (no corrections). */
+    private fun readOmrSong(dir: File, layout: OmrLayout): Song {
+        val song = SongImporter.import(OmrLayout.SCORE, File(dir, OmrLayout.SCORE).readBytes())
+        val measures = song.measures.map { m ->
+            layout.measures.getOrNull(m.writtenIndex)?.let { m.copy(confidence = it.confidence) } ?: m
+        }
+        return song.copy(measures = measures)
+    }
+
+    suspend fun loadOmr(id: Long): OmrSongData = withContext(Dispatchers.IO) {
+        val entity = dao.get(id) ?: throw ImportException("Song not found")
+        if (entity.format != FORMAT_OMR) throw ImportException("Only songs imported from PDF can be corrected")
+        val dir = File(entity.location)
+        val layout = OmrLayout.read(dir)
+        OmrSongData(entity, dir, layout, readOmrSong(dir, layout).copy(title = entity.title), CorrectionsJson.read(dir))
+    }
+
+    /** Saves corrections so the song loads fixed from now on, and refreshes the library card. */
+    suspend fun saveCorrections(data: OmrSongData, corrections: ScoreCorrections) = withContext(Dispatchers.IO) {
+        CorrectionsJson.write(data.dir, corrections)
+        val fixed = corrections.applyTo(data.recognised)
+        val remaining = data.layout.measures.indices.count { data.layout.isLow(it) && it !in corrections.reviewed }
+        dao.get(data.entity.id)?.let { e ->
+            dao.update(e.copy(noteCount = fixed.notes.size, durationMs = fixed.lengthMs.toLong(), reviewCount = remaining))
+        }
     }
 
     suspend fun get(id: Long): SongEntity? = dao.get(id)
 
     suspend fun load(entity: SongEntity): Song = withContext(Dispatchers.IO) {
+        if (entity.format == FORMAT_OMR) {
+            val dir = File(entity.location)
+            return@withContext CorrectionsJson.read(dir).applyTo(readOmrSong(dir, OmrLayout.read(dir))).copy(title = entity.title)
+        }
         val bytes = if (entity.location.startsWith("asset:")) {
             context.assets.open(entity.location.removePrefix("asset:")).use { it.readBytes() }
         } else {
@@ -60,7 +146,7 @@ class SongRepository(private val context: Context, private val dao: SongDao) {
     }
 
     suspend fun delete(entity: SongEntity) = withContext(Dispatchers.IO) {
-        if (!entity.bundled) File(entity.location).delete()
+        if (!entity.bundled) File(entity.location).let { if (it.isDirectory) it.deleteRecursively() else it.delete() }
         dao.delete(entity.id)
     }
 
@@ -83,4 +169,8 @@ class SongRepository(private val context: Context, private val dao: SongDao) {
         noteCount = notes.size,
         durationMs = lengthMs.toLong(),
     )
+
+    companion object {
+        const val FORMAT_OMR = "OMR"
+    }
 }

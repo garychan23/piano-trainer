@@ -12,6 +12,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.pianotrainer.app.ui.editor.EditorScreen
 import com.pianotrainer.app.ui.library.LibraryScreen
 import com.pianotrainer.app.ui.settings.CalibrationScreen
 import com.pianotrainer.app.ui.settings.SettingsScreen
@@ -36,7 +37,11 @@ class MainActivity : ComponentActivity() {
                             onPendingImportHandled = { pendingImport.value = null },
                             onOpenSong = { id -> nav.navigate("song/$id") },
                             onOpenSettings = { nav.navigate("settings") },
+                            onOpenEditor = { id -> nav.navigate("editor/$id") },
                         )
+                    }
+                    composable("editor/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        EditorScreen(songId = entry.arguments!!.getLong("id"), onBack = { nav.popBackStack() })
                     }
                     composable("song/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                         SongScreen(

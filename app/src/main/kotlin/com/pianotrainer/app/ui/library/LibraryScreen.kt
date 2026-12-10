@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Piano
 import com.pianotrainer.input.InputState
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pianotrainer.app.data.SongEntity
+import com.pianotrainer.app.data.SongRepository
 import com.pianotrainer.app.ui.theme.PianoColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -73,6 +75,7 @@ fun LibraryScreen(
     onPendingImportHandled: () -> Unit,
     onOpenSong: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenEditor: (Long) -> Unit,
     vm: LibraryViewModel = viewModel(),
 ) {
     val songs by vm.songs.collectAsStateWithLifecycle()
@@ -86,13 +89,13 @@ fun LibraryScreen(
         crashReport = withContext(Dispatchers.IO) { app.crashFile.takeIf { it.exists() }?.readText() }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.import(uri)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.import(uris)
     }
 
     LaunchedEffect(pendingImport) {
         if (pendingImport != null) {
-            vm.import(pendingImport)
+            vm.import(listOf(pendingImport))
             onPendingImportHandled()
         }
     }
@@ -131,9 +134,9 @@ fun LibraryScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { if (!importing) picker.launch(arrayOf("*/*")) },
+                onClick = { if (importing == null) picker.launch(arrayOf("*/*")) },
                 icon = { Icon(Icons.Default.Add, null) },
-                text = { Text(if (importing) "Importing…" else "Import MusicXML / MIDI") },
+                text = { Text(if (importing != null) "Importing…" else "Import PDF / MusicXML / MIDI") },
             )
         },
     ) { padding ->
@@ -144,9 +147,25 @@ fun LibraryScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                importing?.let { status ->
+                    item {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                Text(status, style = MaterialTheme.typography.bodyMedium)
+                                Spacer(Modifier.padding(top = 8.dp))
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
                 if (list.isEmpty()) item { Text("Setting up your library…", Modifier.padding(16.dp)) }
                 items(list, key = { it.id }) { song ->
-                    SongCard(song, onClick = { onOpenSong(song.id) }, onDelete = { confirmDelete = song })
+                    SongCard(
+                        song,
+                        onClick = { onOpenSong(song.id) },
+                        onDelete = { confirmDelete = song },
+                        onEdit = if (song.format == SongRepository.FORMAT_OMR) ({ onOpenEditor(song.id) }) else null,
+                    )
                 }
             }
         }
@@ -185,7 +204,7 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun SongCard(song: SongEntity, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun SongCard(song: SongEntity, onClick: () -> Unit, onDelete: () -> Unit, onEdit: (() -> Unit)?) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -199,7 +218,11 @@ private fun SongCard(song: SongEntity, onClick: () -> Unit, onDelete: () -> Unit
                     song.composer,
                     "${song.measureCount} bars",
                     formatDuration(song.durationMs),
-                    if (song.bundled) "Built-in" else song.format.lowercase().replaceFirstChar { it.uppercase() },
+                    when {
+                        song.bundled -> "Built-in"
+                        song.format == SongRepository.FORMAT_OMR -> "From PDF"
+                        else -> song.format.lowercase().replaceFirstChar { it.uppercase() }
+                    },
                 ).joinToString(" · ")
                 Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (song.progress > 0f) {
@@ -207,6 +230,19 @@ private fun SongCard(song: SongEntity, onClick: () -> Unit, onDelete: () -> Unit
                     LinearProgressIndicator(progress = { song.progress }, modifier = Modifier.fillMaxWidth())
                 }
                 song.bestScore?.let { Text("Best: $it%", style = MaterialTheme.typography.labelMedium) }
+                if (onEdit != null && song.reviewCount > 0) {
+                    Text(
+                        "${song.reviewCount} bar${if (song.reviewCount == 1) "" else "s"} to check",
+                        style = MaterialTheme.typography.labelMedium, color = PianoColors.Good,
+                    )
+                }
+            }
+            if (onEdit != null) {
+                TextButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (song.reviewCount > 0) "Check" else "Edit")
+                }
             }
             if (!song.bundled) IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Remove") }
         }

@@ -20,6 +20,8 @@ data class AppSettings(
     val countIn: Boolean = true,
     /** Play the song's notes through the connected piano instead of the phone. */
     val soundOnPiano: Boolean = false,
+    /** Where the PDF converter runs on the PC, e.g. "192.168.1.20:8765". */
+    val converterAddress: String = "",
 ) {
     val scoring: ScoringConfig get() = ScoringConfig(perfectMs, goodMs.coerceAtLeast(perfectMs))
 }
@@ -39,6 +41,7 @@ class SettingsStore(context: Context) {
         waitMode = prefs.getBoolean("waitMode", false),
         countIn = prefs.getBoolean("countIn", true),
         soundOnPiano = prefs.getBoolean("soundOnPiano", false),
+        converterAddress = prefs.getString("converterAddress", "") ?: "",
     )
 
     fun update(block: (AppSettings) -> AppSettings) {
@@ -52,6 +55,7 @@ class SettingsStore(context: Context) {
             .putBoolean("waitMode", s.waitMode)
             .putBoolean("countIn", s.countIn)
             .putBoolean("soundOnPiano", s.soundOnPiano)
+            .putString("converterAddress", s.converterAddress.trim())
             .apply()
         _settings.value = s
     }
