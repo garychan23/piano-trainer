@@ -46,11 +46,20 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Songs to show, filtered by folder and sorted. Null while loading. */
-    val songs: StateFlow<List<SongEntity>?> = combine(repo.songs, _filter, sort) { all, f, order ->
-        val shown = when (f) {
-            FolderFilter.All -> all
-            is FolderFilter.In -> all.filter { it.folderId == f.id }
+    private val _query = MutableStateFlow("")
+    /** Search text; while it isn't blank the whole library is searched, whatever folder is open. */
+    val query: StateFlow<String> = _query.asStateFlow()
+
+    /** Songs to show, filtered by search or folder and sorted. Null while loading. */
+    val songs: StateFlow<List<SongEntity>?> = combine(repo.songs, _filter, sort, _query) { all, f, order, q ->
+        val words = q.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val shown = when {
+            words.isNotEmpty() -> all.filter { song ->
+                val text = (song.title + " " + (song.composer ?: "")).lowercase()
+                words.all { it in text }
+            }
+            f is FolderFilter.In -> all.filter { it.folderId == f.id }
+            else -> all
         }
         when (order) {
             LibrarySort.RECENT -> shown.sortedWith(compareBy<SongEntity> { it.bundled }.thenByDescending { it.lastPlayedAt ?: it.addedAt })
@@ -67,7 +76,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _importing = MutableStateFlow<String?>(null)
     val importing: StateFlow<String?> = _importing.asStateFlow()
 
-    fun setFilter(f: FolderFilter) { _filter.value = f }
+    fun setFilter(f: FolderFilter) { _filter.value = f; _query.value = "" }
+
+    fun setQuery(q: String) { _query.value = q }
 
     fun setSort(s: LibrarySort) = pianoApp.settings.update { it.copy(librarySort = s.name) }
 

@@ -11,6 +11,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -98,6 +100,7 @@ fun LibraryScreen(
     val importing by vm.importing.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var confirmDelete by remember { mutableStateOf<SongEntity?>(null) }
+    val query by vm.query.collectAsStateWithLifecycle()
     val folders by vm.folders.collectAsStateWithLifecycle()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val sort by vm.sort.collectAsStateWithLifecycle()
@@ -178,12 +181,25 @@ fun LibraryScreen(
     ) { padding ->
         when (val list = songs) {
             null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else -> LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(padding),
+            else -> Column(Modifier.fillMaxSize().padding(padding)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = vm::setQuery,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                placeholder = { Text("Search sheet music") },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = if (query.isNotEmpty()) ({
+                    IconButton(onClick = { vm.setQuery("") }) { Icon(Icons.Default.Close, "Clear search") }
+                }) else null,
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item {
+                if (query.isBlank()) item {
                     FolderBar(
                         folders = folders, filter = filter,
                         onPick = vm::setFilter,
@@ -208,7 +224,8 @@ fun LibraryScreen(
                 }
                 if (list.isEmpty()) item {
                     Text(
-                        if (filter is FolderFilter.In) "This folder is empty. Use a song's ⋮ menu to move it here, or import while the folder is open."
+                        if (query.isNotBlank()) "No sheet music matches \"${query.trim()}\"."
+                        else if (filter is FolderFilter.In) "This folder is empty. Use a song's ⋮ menu to move it here, or import while the folder is open."
                         else "Setting up your library…",
                         Modifier.padding(16.dp),
                     )
@@ -226,6 +243,7 @@ fun LibraryScreen(
                         showOrderArrows = sort == LibrarySort.CUSTOM,
                     )
                 }
+            }
             }
         }
     }

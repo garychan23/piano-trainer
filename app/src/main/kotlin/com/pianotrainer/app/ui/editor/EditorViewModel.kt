@@ -29,7 +29,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** The part of a page shown beside the notes: the measure plus some context, and where the measure is in it. */
-class ScanCrop(val bitmap: Bitmap, val measureLeft: Float, val measureRight: Float, val staffTop: Float, val staffBottom: Float)
+/**
+ * The page around the current bar. [header] is the start of the same line of music (clef, key
+ * and time signature) when the bar isn't the first on its line, so the key is always in view.
+ */
+class ScanCrop(
+    val bitmap: Bitmap, val measureLeft: Float, val measureRight: Float, val staffTop: Float, val staffBottom: Float,
+    val header: Bitmap? = null,
+)
 
 data class EditorState(
     val title: String,
@@ -323,8 +330,24 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                         val bottom = (box.y + box.h).coerceIn(top + 1, ph)
                         val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
                         val bmp = decoder.decodeRegion(Rect(left, top, right, bottom), opts)
+                        // First bar of this line: same page and same staff position.
+                        val measures = d.layout.measures
+                        var first = current
+                        while (first > 0 && measures[first - 1].page == box.page &&
+                            kotlin.math.abs(measures[first - 1].staffTop - box.staffTop) < 8) first--
+                        val header = if (first == current || measures[first].x >= left) null else {
+                            val fb = measures[first]
+                            // Width from the key: clef ~5 staff spaces, ~1.1 per sharp or flat, plus the time
+                            // signature on the first line. A grand staff is ~11 spaces tall.
+                            val space = (box.staffBottom - box.staffTop) / 11.0
+                            val fifths = d.recognised.measures.firstOrNull { it.writtenIndex == first }?.keySignature?.fifths ?: 0
+                            val spaces = 5.0 + 1.1 * kotlin.math.abs(fifths) + (if (first == 0) 3.0 else 0.0)
+                            val hw = minOf(fb.w * 0.7, space * spaces).toInt().coerceAtLeast(40)
+                            val hx = fb.x.coerceIn(0, pw - 1)
+                            runCatching { decoder.decodeRegion(Rect(hx, top, (hx + hw).coerceAtMost(pw), bottom), opts) }.getOrNull()
+                        }
                         ScanCrop(bmp, (box.x - left).toFloat(), (box.x + box.w - left).toFloat(),
-                            (box.staffTop - top).toFloat(), (box.staffBottom - top).toFloat())
+                            (box.staffTop - top).toFloat(), (box.staffBottom - top).toFloat(), header)
                     } finally {
                         decoder.recycle()
                     }

@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -108,13 +112,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pianotrainer.app.ui.theme.PianoColors
 import com.pianotrainer.model.EditedNote
 import com.pianotrainer.model.Hand
+import com.pianotrainer.model.Measure
 import com.pianotrainer.model.Pitch
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** Note lengths offered in the editor, in quarter-note beats. */
-private val LENGTHS = listOf(0.25 to "1/16", 0.5 to "1/8", 1.0 to "1/4", 2.0 to "1/2", 4.0 to "1")
+/** Longest first, as Gary reads them: whole, half, quarter, eighth, sixteenth. */
+private val LENGTHS = listOf(4.0 to "1", 2.0 to "1/2", 1.0 to "1/4", 0.5 to "1/8", 0.25 to "1/16")
 private const val GRID = 0.25
 
 /** What tapping the note grid does. */
@@ -167,7 +173,7 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
         when {
             error != null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { Text(error!!) }
             s == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            else -> Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 8.dp)) {
+            else -> Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding().padding(horizontal = 8.dp)) {
                 val barLen = s.measure?.durationBeats ?: 4.0
                 fun add(pitch: Int, beat: Double) {
                     val len = newLength.coerceAtMost(barLen - beat)
@@ -178,7 +184,7 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
                 }
                 // The two pictures share the screen (about three quarters of it); the controls below stay compact.
                 // 1. The original sheet music.
-                ScanView(crop, s.current, Modifier.weight(0.42f).fillMaxWidth())
+                ScanView(crop, s.current, keyLabel(s.measure), Modifier.weight(0.42f).fillMaxWidth())
                 MeasureInfo(s)
                 // 2. The recognised notes.
                 PianoRoll(
@@ -269,7 +275,7 @@ private fun handFor(pitch: Int) = if (pitch >= 60) Hand.RIGHT else Hand.LEFT
 
 /** The page around the current bar. Pinch or use the buttons to zoom; drag to move around. */
 @Composable
-private fun ScanView(crop: ScanCrop?, measureKey: Int, modifier: Modifier) {
+private fun ScanView(crop: ScanCrop?, measureKey: Int, keyText: String?, modifier: Modifier) {
     var zoom by remember(measureKey) { mutableFloatStateOf(1f) }
     var pan by remember(measureKey) { mutableStateOf(Offset.Zero) }
     Box(modifier.background(Color.White, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
@@ -278,37 +284,54 @@ private fun ScanView(crop: ScanCrop?, measureKey: Int, modifier: Modifier) {
             return@Box
         }
         val image = remember(crop) { crop.bitmap.asImageBitmap() }
-        Canvas(
-            Modifier.fillMaxSize().padding(4.dp).pointerInput(crop) {
-                detectTransformGestures { _, panChange, zoomChange, _ ->
-                    zoom = (zoom * zoomChange).coerceIn(1f, 6f)
-                    pan += panChange
+        val header = remember(crop) { crop.header?.asImageBitmap() }
+        Row(Modifier.fillMaxSize().padding(4.dp)) {
+            // The start of this line (clef, key, time), so the key signature is always visible.
+            if (header != null) {
+                Canvas(Modifier.fillMaxHeight().aspectRatio(header.width.toFloat() / header.height, matchHeightConstraintsFirst = true)) {
+                    drawImage(header, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()))
                 }
-            },
-        ) {
-            val fit = minOf(size.width / image.width, size.height / image.height)
-            val scale = fit * zoom
-            val w = image.width * scale
-            val h = image.height * scale
-            // Keep the picture covering the view: pan only as far as the zoomed image reaches.
-            val maxX = maxOf(0f, (w - size.width) / 2)
-            val maxY = maxOf(0f, (h - size.height) / 2)
-            val px = pan.x.coerceIn(-maxX, maxX)
-            val py = pan.y.coerceIn(-maxY, maxY)
-            val ox = (size.width - w) / 2 + px
-            val oy = (size.height - h) / 2 + py
-            clipRect {
-                drawImage(
-                    image, dstOffset = IntOffset(ox.roundToInt(), oy.roundToInt()),
-                    dstSize = IntSize(w.roundToInt(), h.roundToInt()),
-                )
-                val l = ox + crop.measureLeft * scale
-                val r = ox + crop.measureRight * scale
-                val dim = Color.Black.copy(alpha = 0.18f)
-                drawRect(dim, Offset(ox, oy), Size(l - ox, h))
-                drawRect(dim, Offset(r, oy), Size(ox + w - r, h))
-                drawRect(PianoColors.RightHandDark, Offset(l, oy + 2), Size(r - l, h - 4), style = Stroke(3.dp.toPx()))
+                Box(Modifier.fillMaxHeight().width(2.dp).background(Color(0xFFB0B0B0)))
             }
+            Canvas(
+                Modifier.weight(1f).fillMaxHeight().pointerInput(crop) {
+                    detectTransformGestures { _, panChange, zoomChange, _ ->
+                        zoom = (zoom * zoomChange).coerceIn(1f, 6f)
+                        pan += panChange
+                    }
+                },
+            ) {
+                val fit = minOf(size.width / image.width, size.height / image.height)
+                val scale = fit * zoom
+                val w = image.width * scale
+                val h = image.height * scale
+                // Keep the picture covering the view: pan only as far as the zoomed image reaches.
+                val maxX = maxOf(0f, (w - size.width) / 2)
+                val maxY = maxOf(0f, (h - size.height) / 2)
+                val px = pan.x.coerceIn(-maxX, maxX)
+                val py = pan.y.coerceIn(-maxY, maxY)
+                val ox = (size.width - w) / 2 + px
+                val oy = (size.height - h) / 2 + py
+                clipRect {
+                    drawImage(
+                        image, dstOffset = IntOffset(ox.roundToInt(), oy.roundToInt()),
+                        dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+                    )
+                    val l = ox + crop.measureLeft * scale
+                    val r = ox + crop.measureRight * scale
+                    val dim = Color.Black.copy(alpha = 0.18f)
+                    drawRect(dim, Offset(ox, oy), Size(l - ox, h))
+                    drawRect(dim, Offset(r, oy), Size(ox + w - r, h))
+                    drawRect(PianoColors.RightHandDark, Offset(l, oy + 2), Size(r - l, h - 4), style = Stroke(3.dp.toPx()))
+                }
+            }
+        }
+        keyText?.let {
+            Text(
+                it, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
+                    .background(Color(0xCC1B2A41), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
         }
         Row(Modifier.align(Alignment.TopEnd).padding(4.dp)) {
             val tint = Color(0xFF333333)
@@ -317,6 +340,22 @@ private fun ScanView(crop: ScanCrop?, measureKey: Int, modifier: Modifier) {
             IconButton(onClick = { zoom = (zoom * 1.4f).coerceAtMost(6f) }, Modifier.size(36.dp)) { Icon(Icons.Default.ZoomIn, "Zoom in", tint = tint) }
         }
     }
+}
+
+private val MAJOR_KEYS = listOf("C♭", "G♭", "D♭", "A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E", "B", "F♯", "C♯")
+private val MINOR_KEYS = listOf("A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E", "B", "F♯", "C♯", "G♯", "D♯", "A♯")
+
+/** "Key: B♭ major (2♭) · 3/4" for the bar being checked. */
+private fun keyLabel(m: Measure?): String? {
+    m ?: return null
+    val f = m.keySignature.fifths.coerceIn(-7, 7)
+    val tonic = (if (m.keySignature.minor) MINOR_KEYS else MAJOR_KEYS)[f + 7]
+    val count = when {
+        f > 0 -> " ($f♯)"
+        f < 0 -> " (${-f}♭)"
+        else -> ""
+    }
+    return "Key: $tonic ${if (m.keySignature.minor) "minor" else "major"}$count · ${m.timeSignature}"
 }
 
 /**
@@ -448,13 +487,13 @@ private fun ArrowBtn(icon: ImageVector, description: String, onClick: () -> Unit
 
 /** A small box for typing a note name ("F#4", "Bb3") with a button that applies it. */
 @Composable
-private fun NoteNameField(placeholder: String, button: String, onApply: (Int) -> Unit) {
+private fun NoteNameField(placeholder: String, button: String, flats: Boolean, onApply: (Int) -> Unit) {
     var text by remember { mutableStateOf("") }
     val pitch = Pitch.parseOrNull(text)
     val apply = { pitch?.let { onApply(it) }; Unit }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(
-            Modifier.width(96.dp).height(40.dp)
+            Modifier.width(100.dp).height(40.dp)
                 .border(1.dp, if (text.isNotBlank() && pitch == null) PianoColors.Miss else MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
                 .padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart,
@@ -470,7 +509,7 @@ private fun NoteNameField(placeholder: String, button: String, onApply: (Int) ->
             )
         }
         FilledTonalButton(onClick = apply, enabled = pitch != null, contentPadding = PaddingValues(horizontal = 12.dp),
-            modifier = Modifier.height(40.dp)) { Text(button, maxLines = 1) }
+            modifier = Modifier.width(92.dp).height(40.dp)) { Text(pitch?.let { "$button ${noteName(it, flats)}" } ?: button, maxLines = 1) }
     }
 }
 
@@ -493,13 +532,14 @@ private fun NoteTools(
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
     }
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // Fixed height, so nothing above or below moves when the panel's contents change.
+    Column(Modifier.fillMaxWidth().height(96.dp).padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         when {
             mode == TapMode.ADD -> {
                 hint("Tap the grid to add notes one after another, or type them. Next typed note: beat ${beatLabel(nextBeat)}")
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    NoteNameField("C#5", "Add", onAddTyped)
+                    NoteNameField("C#5", "Add", flats, onAddTyped)
                     LengthRow(newLength, onNewLength)
                 }
             }
@@ -510,21 +550,26 @@ private fun NoteTools(
             sel != null -> {
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${noteName(sel.pitch, flats)} · beat ${beatLabel(sel.offsetBeats)}", fontWeight = FontWeight.SemiBold)
+                    // Fixed width so the arrows stay put while the note and beat change.
+                    Column(Modifier.width(64.dp)) {
+                        Text(noteName(sel.pitch, flats), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text("beat ${beatLabel(sel.offsetBeats)}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    }
                     ArrowBtn(Icons.Default.ArrowUpward, "Up a semitone") { vm.updateSelected { it.copy(pitch = it.pitch + 1) } }
                     ArrowBtn(Icons.Default.ArrowDownward, "Down a semitone") { vm.updateSelected { it.copy(pitch = it.pitch - 1) } }
                     ArrowBtn(Icons.Default.KeyboardArrowLeft, "Earlier") { vm.updateSelected { it.copy(offsetBeats = it.offsetBeats - GRID) } }
                     ArrowBtn(Icons.Default.KeyboardArrowRight, "Later") { vm.updateSelected { it.copy(offsetBeats = it.offsetBeats + GRID) } }
                     ArrowBtn(Icons.Default.KeyboardDoubleArrowUp, "Up an octave") { vm.updateSelected { it.copy(pitch = it.pitch + 12) } }
                     ArrowBtn(Icons.Default.KeyboardDoubleArrowDown, "Down an octave") { vm.updateSelected { it.copy(pitch = it.pitch - 12) } }
-                    TextButton(onClick = { vm.updateSelected { it.copy(hand = if (it.hand == Hand.RIGHT) Hand.LEFT else Hand.RIGHT) } }) {
-                        Text(if (sel.hand == Hand.RIGHT) "To left hand" else "To right hand")
+                    TextButton(onClick = { vm.updateSelected { it.copy(hand = if (it.hand == Hand.RIGHT) Hand.LEFT else Hand.RIGHT) } },
+                        modifier = Modifier.width(112.dp)) {
+                        Text(if (sel.hand == Hand.RIGHT) "Right hand ⇄" else "Left hand ⇄", maxLines = 1)
                     }
                     IconButton(onClick = vm::deleteSelected) { Icon(Icons.Default.Delete, "Remove note", tint = PianoColors.Miss) }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    NoteNameField("F#4", "Set") { p -> vm.updateSelected { it.copy(pitch = p) } }
+                    NoteNameField("F#4", "Set", flats) { p -> vm.updateSelected { it.copy(pitch = p) } }
                     LengthRow(sel.durationBeats) { len -> vm.updateSelected { it.copy(durationBeats = len) } }
                 }
             }
@@ -585,7 +630,7 @@ private fun LengthRow(current: Double, onPick: (Double) -> Unit) {
         LENGTHS.forEach { (beats, label) ->
             FilterChip(selected = abs(base - beats) < 1e-6, onClick = { onPick(if (dotted) beats * 1.5 else beats) }, label = { Text(label) })
         }
-        FilterChip(selected = dotted, onClick = { onPick(if (dotted) base else base * 1.5) }, label = { Text("dotted ♩.") })
+        FilterChip(selected = dotted, onClick = { onPick(if (dotted) base else base * 1.5) }, label = { Text("dotted") })
     }
 }
 
