@@ -5,6 +5,13 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Personal signing key: keystore.properties (not in git) points at the .jks. Keeping the same key
+// means new versions install over old ones without losing your library.
+val keystoreProps = java.util.Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
 android {
     namespace = "com.pianotrainer.app"
     compileSdk = 36
@@ -18,11 +25,22 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
+    signingConfigs {
+        if (keystoreProps.getProperty("storeFile") != null) {
+            create("personal") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Personal sideload build: signed with the debug key so it installs without a keystore.
-            signingConfig = signingConfigs.getByName("debug")
+            // Signed with your personal key when keystore.properties exists, otherwise the debug key.
+            signingConfig = signingConfigs.findByName("personal") ?: signingConfigs.getByName("debug")
         }
     }
 

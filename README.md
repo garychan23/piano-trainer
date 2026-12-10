@@ -35,7 +35,9 @@ gradlew :app:assembleRelease      # APK at app/build/outputs/apk/release/app-rel
 gradlew test                      # unit tests (parser, MIDI, timing math, timeline, keyboard)
 ```
 Needs Android SDK 36, NDK 27.0.12077973 and CMake 3.22.1 (Android Studio installs them on first sync).
-The release build is signed with the debug key, so it installs directly for personal use.
+The release build is signed with your personal key if `keystore.properties` exists in the project root
+(edit its `storeFile` path to where you keep `pianotrainer-release.jks`), otherwise with the debug key.
+Always sign with the same key so updates install over the old version and keep your library.
 
 ## Third-party
 - TinySoundFont (MIT) — `playback/src/main/cpp/third_party/tsf.h`
