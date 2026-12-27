@@ -7,6 +7,11 @@ import com.pianotrainer.importer.ImportException
 import com.pianotrainer.importer.SongImporter
 import com.pianotrainer.model.ScoreCorrections
 import com.pianotrainer.model.Song
+import com.pianotrainer.transcribe.MusicXmlWriter
+import com.pianotrainer.transcribe.Score
+import com.pianotrainer.transcribe.Take
+import com.pianotrainer.transcribe.TranscribeOptions
+import com.pianotrainer.transcribe.Transcriber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -22,6 +27,9 @@ class OmrSongData(
     val recognised: Song,
     val corrections: ScoreCorrections,
 )
+
+/** A recording from the piano: what was played, and the choices for writing it out. */
+class RecordingData(val entity: SongEntity, val dir: File, val take: Take, val options: TranscribeOptions)
 
 class SongRepository(
     private val context: Context,
@@ -148,12 +156,59 @@ class SongRepository(
         }
     }
 
+    // ------------------------------------------------------------------ recordings
+
+    /**
+     * Adds a recording to the library. The take itself is kept beside the written-out score, so the
+     * sheet music can be redone with other choices at any time.
+     */
+    suspend fun saveRecording(take: Take, title: String): Long = withContext(Dispatchers.IO) {
+        val dir = File(songsDir, UUID.randomUUID().toString()).apply { mkdirs() }
+        try {
+            // The playing goes to disk first: it can't be repeated, the sheet music can.
+            RecordingJson.write(dir, take, TranscribeOptions())
+            val score = Transcriber.transcribe(take, title)
+            val song = writeScore(dir, score)
+            dao.insert(song.toEntity(format = FORMAT_RECORDING, location = dir.absolutePath, bundled = false))
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            throw e
+        }
+    }
+
+    suspend fun loadRecording(id: Long): RecordingData = withContext(Dispatchers.IO) {
+        val entity = dao.get(id) ?: throw ImportException("Recording not found")
+        if (entity.format != FORMAT_RECORDING) throw ImportException("This song wasn't recorded in the app")
+        val dir = File(entity.location)
+        val (take, options) = RecordingJson.read(dir)
+        RecordingData(entity, dir, take, options)
+    }
+
+    /** Saves newly written-out sheet music for a recording and refreshes its library card. */
+    suspend fun updateRecording(data: RecordingData, options: TranscribeOptions, score: Score): Song = withContext(Dispatchers.IO) {
+        RecordingJson.write(data.dir, data.take, options)
+        val song = writeScore(data.dir, score)
+        dao.get(data.entity.id)?.let { e ->
+            dao.update(e.copy(title = score.title, measureCount = song.measures.size, noteCount = song.notes.size, durationMs = song.lengthMs.toLong()))
+        }
+        song
+    }
+
+    private fun writeScore(dir: File, score: Score): Song {
+        val xml = MusicXmlWriter.write(score).toByteArray()
+        writeSafely(File(dir, RECORDING_SCORE), xml)
+        return SongImporter.import(RECORDING_SCORE, xml)
+    }
+
     suspend fun get(id: Long): SongEntity? = dao.get(id)
 
     suspend fun load(entity: SongEntity): Song = withContext(Dispatchers.IO) {
         if (entity.format == FORMAT_OMR) {
             val dir = File(entity.location)
             return@withContext CorrectionsJson.read(dir).applyTo(readOmrSong(dir, OmrLayout.read(dir))).copy(title = entity.title)
+        }
+        if (entity.format == FORMAT_RECORDING) {
+            return@withContext SongImporter.import(RECORDING_SCORE, File(entity.location, RECORDING_SCORE).readBytes()).copy(title = entity.title)
         }
         val bytes = if (entity.location.startsWith("asset:")) {
             context.assets.open(entity.location.removePrefix("asset:")).use { it.readBytes() }
@@ -192,5 +247,8 @@ class SongRepository(
 
     companion object {
         const val FORMAT_OMR = "OMR"
+        /** Played on the piano and written out by the app: a folder with the take and its MusicXML. */
+        const val FORMAT_RECORDING = "RECORDING"
+        private const val RECORDING_SCORE = "score.musicxml"
     }
 }

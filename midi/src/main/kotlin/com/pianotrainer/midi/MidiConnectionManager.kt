@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicIntegerArray
 
 /** A Bluetooth LE MIDI device found by scanning. */
 data class FoundDevice(val address: String, val name: String, val rssi: Int)
@@ -101,8 +102,20 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
             return RememberedDevice(a, prefs.getString("name", null) ?: "Piano")
         }
 
+    /** Keys the player is holding down on the piano right now (1 = down). */
+    private val held = AtomicIntegerArray(128)
+
+    fun isKeyHeld(pitch: Int): Boolean = pitch in 0..127 && held.get(pitch) == 1
+
     private val receiver = object : MidiReceiver() {
-        private val parser = MidiByteParser { ev -> _events.tryEmit(ev) }
+        private val parser = MidiByteParser { ev ->
+            when (ev) {
+                is NoteEvent.On -> held.set(ev.pitch, 1)
+                is NoteEvent.Off -> held.set(ev.pitch, 0)
+                is NoteEvent.Sustain -> {}
+            }
+            _events.tryEmit(ev)
+        }
         override fun onSend(msg: ByteArray, offset: Int, count: Int, timestamp: Long) {
             // Android stamps MIDI data on the System.nanoTime() clock; 0 means "now".
             val t = (if (timestamp > 0) timestamp else System.nanoTime()) - (inputOffsetMs * 1e6).toLong()
@@ -284,13 +297,18 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
         }
     }
 
+    /** Press or release a key on the piano, on MIDI [channel] 1..16. */
+    fun sendNote(channel: Int, on: Boolean, pitch: Int, velocity: Int): Boolean = sendToPiano(
+        byteArrayOf(((if (on) 0x90 else 0x80) or (channel - 1)).toByte(), pitch.toByte(), velocity.toByte()),
+    )
+
     /** Send raw MIDI bytes to the piano now. Returns false if no piano is connected. */
     fun sendToPiano(bytes: ByteArray, offset: Int = 0, count: Int = bytes.size): Boolean {
         val p = toPiano ?: return false
         return runCatching { p.send(bytes, offset, count) }.isSuccess
     }
 
-    /** All Notes Off + Sustain Off on every channel, e.g. after pausing a song the piano was playing. */
+    /** All Notes Off + Sustain Off on every channel. Also lifts the player's own pedal, so not for a simple pause. */
     fun silencePiano() {
         val msg = ByteArray(16 * 6)
         for (ch in 0 until 16) {
@@ -308,6 +326,7 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
         runCatching { port?.disconnect(receiver) }
         runCatching { port?.close() }
         runCatching { device?.close() }
+        for (i in 0 until held.length()) held.set(i, 0)
         port = null
         device = null
         connectedInfoId = null
