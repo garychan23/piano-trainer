@@ -14,6 +14,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pianotrainer.app.ui.editor.EditorScreen
 import com.pianotrainer.app.ui.library.LibraryScreen
+import com.pianotrainer.app.ui.record.RecordScreen
+import com.pianotrainer.app.ui.score.ScoreScreen
 import com.pianotrainer.app.ui.settings.CalibrationScreen
 import com.pianotrainer.app.ui.settings.SettingsScreen
 import com.pianotrainer.app.ui.song.SongScreen
@@ -38,7 +40,21 @@ class MainActivity : ComponentActivity() {
                             onOpenSong = { id -> nav.navigate("song/$id") },
                             onOpenSettings = { nav.navigate("settings") },
                             onOpenEditor = { id -> nav.navigate("editor/$id") },
+                            onOpenSheet = { id -> nav.navigate("sheet/$id") },
+                            onRecord = { nav.navigate("record") },
                         )
+                    }
+                    composable("record") {
+                        RecordScreen(
+                            onBack = { nav.popBackStack() },
+                            onOpenSettings = { nav.navigate("settings") },
+                            // Back from the finished sheet goes to the library, not to an empty recorder.
+                            onSaved = { id -> nav.navigate("sheet/$id") { popUpTo("library") } },
+                        )
+                    }
+                    composable("sheet/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                        val id = entry.arguments!!.getLong("id")
+                        ScoreScreen(songId = id, onBack = { nav.popBackStack() }, onPractice = { nav.navigate("song/$id") })
                     }
                     composable("editor/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                         EditorScreen(songId = entry.arguments!!.getLong("id"), onBack = { nav.popBackStack() })

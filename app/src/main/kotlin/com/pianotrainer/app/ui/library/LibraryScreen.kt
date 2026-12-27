@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Piano
 import com.pianotrainer.input.InputState
@@ -93,6 +94,8 @@ fun LibraryScreen(
     onOpenSong: (Long) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenEditor: (Long) -> Unit,
+    onOpenSheet: (Long) -> Unit,
+    onRecord: () -> Unit,
     vm: LibraryViewModel = viewModel(),
 ) {
     val songs by vm.songs.collectAsStateWithLifecycle()
@@ -172,11 +175,18 @@ fun LibraryScreen(
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { if (importing == null) picker.launch(arrayOf("*/*")) },
-                icon = { Icon(Icons.Default.Add, null) },
-                text = { Text(if (importing != null) "Importing…" else "Import PDF / MusicXML / MIDI") },
-            )
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExtendedFloatingActionButton(
+                    onClick = onRecord,
+                    icon = { Icon(Icons.Default.FiberManualRecord, null, tint = PianoColors.HitLine) },
+                    text = { Text("Record") },
+                )
+                ExtendedFloatingActionButton(
+                    onClick = { if (importing == null) picker.launch(arrayOf("*/*")) },
+                    icon = { Icon(Icons.Default.Add, null) },
+                    text = { Text(if (importing != null) "Importing…" else "Import PDF / MusicXML / MIDI") },
+                )
+            }
         },
     ) { padding ->
         when (val list = songs) {
@@ -196,7 +206,7 @@ fun LibraryScreen(
             )
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 164.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (query.isBlank()) item {
@@ -234,7 +244,7 @@ fun LibraryScreen(
                     SongCard(
                         song,
                         folderName = folders.firstOrNull { it.id == song.folderId }?.name?.takeIf { filter == FolderFilter.All },
-                        onClick = { onOpenSong(song.id) },
+                        onClick = { if (song.format == SongRepository.FORMAT_RECORDING) onOpenSheet(song.id) else onOpenSong(song.id) },
                         onDelete = { confirmDelete = song },
                         onEdit = if (song.format == SongRepository.FORMAT_OMR) ({ onOpenEditor(song.id) }) else null,
                         onMoveToFolder = { moveSong = song },
@@ -354,6 +364,7 @@ private fun SongCard(
                     when {
                         song.bundled -> "Built-in"
                         song.format == SongRepository.FORMAT_OMR -> "From PDF"
+                        song.format == SongRepository.FORMAT_RECORDING -> "Recorded"
                         else -> song.format.lowercase().replaceFirstChar { it.uppercase() }
                     },
                     folderName?.let { "📁 $it" },

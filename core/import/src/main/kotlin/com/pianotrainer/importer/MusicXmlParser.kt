@@ -56,6 +56,8 @@ class MusicXmlParser {
         val voice: Int,
         val tieStart: Boolean,
         val tieStop: Boolean,
+        /** From the note's own `dynamics` attribute (percent of forte), as recordings are saved. */
+        val velocity: Int?,
     )
 
     private class WrittenMeasure(val index: Int) {
@@ -164,6 +166,8 @@ class MusicXmlParser {
                                     voice = voice,
                                     tieStart = "start" in ties,
                                     tieStop = "stop" in ties,
+                                    velocity = node.getAttribute("dynamics").toDoubleOrNull()
+                                        ?.let { (it / 100.0 * 90.0).roundToInt().coerceIn(1, 127) },
                                 )
                             }
                         }
@@ -375,7 +379,7 @@ class MusicXmlParser {
 
         // Merge ties in performance order.
         events.sortWith(compareBy({ it.start }, { it.e.pitch }))
-        class Building(val pitch: Int, val start: Double, var duration: Double, val hand: Hand, val measure: Int, val voice: Int)
+        class Building(val pitch: Int, val start: Double, var duration: Double, val hand: Hand, val measure: Int, val voice: Int, val velocity: Int?)
         val open = HashMap<Pair<Hand, Int>, Building>()
         val done = mutableListOf<Building>()
         for (ev in events) {
@@ -386,7 +390,7 @@ class MusicXmlParser {
                 existing
             } else {
                 existing?.let { done += it; open.remove(key) }
-                Building(ev.e.pitch, ev.start, ev.e.duration, ev.e.hand, ev.measureIndex, ev.e.voice)
+                Building(ev.e.pitch, ev.start, ev.e.duration, ev.e.hand, ev.measureIndex, ev.e.voice, ev.e.velocity)
             }
             if (ev.e.tieStart) open[key] = b else { open.remove(key); done += b }
         }
@@ -396,7 +400,7 @@ class MusicXmlParser {
         val notes = done.distinct()
             .groupBy { Triple(it.hand, it.pitch, (it.start * 1e6).roundToInt()) }
             .map { (_, list) -> list.maxBy { it.duration } }
-            .map { Note(it.pitch, it.start, it.duration, it.hand, velocityAt(it.start), it.measure, it.voice) }
+            .map { Note(it.pitch, it.start, it.duration, it.hand, it.velocity ?: velocityAt(it.start), it.measure, it.voice) }
             .sortedWith(compareBy({ it.startBeat }, { it.pitch }))
 
         val tempoList = tempos.sortedBy { it.beat }.ifEmpty { listOf(TempoChange(0.0, Song.DEFAULT_BPM)) }

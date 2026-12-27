@@ -22,8 +22,8 @@ android {
         applicationId = "com.pianotrainer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.5.0"
+        versionCode = 10
+        versionName = "0.6.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
@@ -72,6 +72,7 @@ dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:import"))
     implementation(project(":core:game"))
+    implementation(project(":core:transcribe"))
     implementation(project(":playback"))
     implementation(project(":midi"))
 

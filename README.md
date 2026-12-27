@@ -67,12 +67,25 @@ practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-n
 - Keys you're holding are never re-struck or released by the song (`PianoKeySharing`).
 - With the count-in or metronome on, piano notes are held back to match the phone's clicks.
 
+## What 0.6.0 adds
+- **Record** (button in the library): records what you play on the connected piano, or on the on-screen keys.
+  With the metronome on you get a bar of clicks and the cleanest rhythm; with it off, play freely and the
+  app works out the beat. Every take is saved to the library with its original timing.
+- **Sheet music from a recording**: rhythm (down to 1/32, triplets, ties, crushed notes), left and right hand,
+  key, 3/4 or 4/4 and bar lines are worked out and drawn as a two-staff piano score. Play it back as written
+  or as you played it, or practise it as falling notes.
+- **Adjust**: half/double tempo, time signature, bar line position, key, shortest note, triplets and how the
+  hands are split. Tap a note to move it to the other hand or delete it. Everything can be undone.
+- **Share** as PDF or MusicXML (opens in MuseScore).
+- MusicXML import now uses the loudness stored on each note, when the file has it.
+
 ## Project layout
 | Module | What it holds |
 |---|---|
 | `core/model` | `Song`, `Note`, `Measure`, `TempoMap` (beats ⇄ ms), pitch helpers, `ScoreCorrections` (editor fixes). Pure Kotlin. |
 | `core/import` | `MusicXmlParser`, `MidiFileParser`, `SongImporter` (format detection, .mxl). Pure Kotlin. Reads the converter's per-measure confidence. |
 | `core/input` | `NoteInput` interface (MIDI now, microphone in M5) and the raw MIDI byte parser. |
+| `core/transcribe` | Recording -> written music: `RhythmFinder` (beat and rhythm), `HandSplitter`, `KeyFinder`, `Transcriber`, `MusicXmlWriter`, and `ScoreLayout` (engraving). Pure Kotlin. |
 | `core/game` | `Timeline`, `KeyboardLayout`, `ScoringEngine` and the `PerformanceReplay` test harness. |
 | `midi` | Bluetooth LE / USB MIDI connection manager and `MidiNoteInput`. |
 | `playback` | Native synth (C++: TinySoundFont + Oboe) and the Kotlin `Player` transport. |
@@ -94,5 +107,6 @@ Always sign with the same key so updates install over the old version and keep y
 ## Third-party
 - TinySoundFont (MIT) — `playback/src/main/cpp/third_party/tsf.h`
 - Oboe (Apache 2.0)
+- Bravura music font by Steinberg (SIL Open Font License), licence in `app/src/main/assets/fonts/Bravura-OFL.txt`
 - GeneralUser GS SoundFont v2.0.3 by S. Christian Collins — free to use in software; licence in
   `app/src/main/assets/soundfonts/GeneralUser-GS-LICENSE.txt`
