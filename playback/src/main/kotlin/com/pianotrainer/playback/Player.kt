@@ -71,14 +71,29 @@ class Player internal constructor(private val synth: NativeSynth) {
     private var halLatencyCheckedAt = 0L
 
     /**
-     * When the song is sent to the piano over MIDI, what you hear is the piano, so the delay that
-     * matters is the MIDI link's, not the phone's audio path. Null = phone audio.
+     * Delay of the MIDI link while the song is sent to the piano, or null when the phone plays it.
+     * See [outputLatencyMs].
      */
-    @Volatile var latencyOverrideMs: Double? = null
+    @Volatile var pianoLinkMs: Double? = null
 
-    /** Total output latency: what the audio system reports plus the calibrated adjustment. */
+    /** Hands you play yourself that the piano also plays, softly, as a guide. */
+    @Volatile var guideHands: Set<Hand> = emptySet()
+
+    /**
+     * Delay between rendering a moment of the song and hearing it. For phone audio that's what the
+     * audio system reports plus the calibrated adjustment. When the piano plays the song it's the
+     * MIDI link's delay, unless the phone is clicking too: then the piano is held back to the
+     * phone's delay so notes and clicks land together.
+     */
     fun outputLatencyMs(): Double {
-        latencyOverrideMs?.let { return it }
+        val link = pianoLinkMs ?: return phoneLatencyMs()
+        val st = _state.value
+        val pianoPlays = timeline?.notes?.isNotEmpty() == true && !(st.mutedRight && st.mutedLeft)
+        if (!pianoPlays) return phoneLatencyMs()
+        return if (st.metronome || countIn != null) maxOf(link, phoneLatencyMs()) else link
+    }
+
+    private fun phoneLatencyMs(): Double {
         val now = System.nanoTime()
         if (now - halLatencyCheckedAt > 1_000_000_000L) { // the HAL query isn't free; refresh once a second
             synth.outputLatencyMs().takeIf { it >= 0 }?.let { cachedHalLatencyMs = it }

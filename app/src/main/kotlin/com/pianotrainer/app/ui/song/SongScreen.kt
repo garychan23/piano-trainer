@@ -225,7 +225,10 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
 
         Box(Modifier.fillMaxWidth().weight(1f)) {
             FallingNotesView(timeline, s.keyboard, player, Modifier.fillMaxSize(), session = session)
-            if (mode == Mode.PLAY) GameHud(session, midiState, player, settings.waitMode, onOpenSettings, Modifier.align(Alignment.TopEnd).padding(12.dp))
+            if (mode == Mode.PLAY) GameHud(
+                session, midiState, player, settings.waitMode,
+                accompaniment = accompanimentLabel(playHands, settings.guideMyPart && !settings.waitMode, settings.soundOnPiano && canSendToPiano),
+                onOpenSettings, Modifier.align(Alignment.TopEnd).padding(12.dp))
         }
     }
 
@@ -265,7 +268,7 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
             onDismissRequest = { showOptions = false },
             title = { Text("Practice options") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     OptionRow("Wait mode", "In Play, the song holds at each note until you play it.", settings.waitMode) { on ->
                         vm.updateSettings { it.copy(waitMode = on) }
                     }
@@ -274,10 +277,15 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
                     }
                     OptionRow(
                         "Play through the piano",
-                        if (canSendToPiano) "The FP-90X plays the song through its own speakers instead of the phone."
-                        else "Connect the FP-90X to use its own sound.",
-                        settings.soundOnPiano && canSendToPiano, enabled = canSendToPiano,
+                        if (canSendToPiano) "The piano plays the song with its own sound. Turn off to use the phone."
+                        else "When a piano is connected, it plays the song with its own sound.",
+                        settings.soundOnPiano,
                     ) { on -> vm.updateSettings { it.copy(soundOnPiano = on) } }
+                    OptionRow(
+                        "Play my part too",
+                        "In Play, also sound the hand or hands you're playing, softly on the piano. Not used in wait mode.",
+                        settings.guideMyPart,
+                    ) { on -> vm.updateSettings { it.copy(guideMyPart = on) } }
                 }
             },
             confirmButton = { TextButton(onClick = { showOptions = false }) { Text("Done") } },
@@ -296,8 +304,19 @@ private fun OptionRow(title: String, detail: String, checked: Boolean, enabled: 
     }
 }
 
+/** What sounds besides your own playing in Play, or null when nothing does. */
+private fun accompanimentLabel(playHands: Set<Hand>, guide: Boolean, onPiano: Boolean): String? {
+    val part = when {
+        guide -> "both hands"
+        playHands == setOf(Hand.RIGHT) -> "the left hand"
+        playHands == setOf(Hand.LEFT) -> "the right hand"
+        else -> return null
+    }
+    return "${if (onPiano) "Piano" else "Phone"} plays $part"
+}
+
 @Composable
-private fun GameHud(session: GameSession?, midiState: InputState, player: Player, waitMode: Boolean, onOpenSettings: () -> Unit, modifier: Modifier) {
+private fun GameHud(session: GameSession?, midiState: InputState, player: Player, waitMode: Boolean, accompaniment: String?, onOpenSettings: () -> Unit, modifier: Modifier) {
     Column(modifier.background(Color(0xAA000000), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.End) {
         if (midiState !is InputState.Connected) {
             Text(
@@ -310,6 +329,7 @@ private fun GameHud(session: GameSession?, midiState: InputState, player: Player
             )
             TextButton(onClick = onOpenSettings) { Text("Connect piano") }
         }
+        accompaniment?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
         if (waitMode) Text("Wait mode", style = MaterialTheme.typography.labelSmall, color = PianoColors.RightHand)
         if (session == null) {
             Text("Press ▶ to start", style = MaterialTheme.typography.labelLarge)
