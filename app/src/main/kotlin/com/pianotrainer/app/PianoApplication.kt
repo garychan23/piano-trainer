@@ -33,7 +33,7 @@ class PianoApplication : Application() {
     lateinit var midi: MidiConnectionManager
         private set
 
-    /** Sends songs to the piano over MIDI when "Sound from piano" is on. */
+    /** Sends songs to the piano over MIDI when "Play through the piano" is on. */
     @Volatile var pianoOutput: PianoOutput? = null
         private set
 
@@ -59,12 +59,14 @@ class PianoApplication : Application() {
             settings.settings.collect { s ->
                 midi.inputOffsetMs = s.midiOffsetMs
                 player.await()?.outputLatencyAdjustMs = s.outputLatencyAdjustMs
+                pianoOutput?.channel = s.pianoChannel
             }
         }
         // Route the song to the piano when that's switched on and the piano can receive.
         appScope.launch {
             val p = player.await() ?: return@launch
             val out = PianoOutput(p, midi)
+            out.channel = settings.settings.value.pianoChannel
             pianoOutput = out
             combine(settings.settings, midi.canSendToPiano) { s, can -> s.soundOnPiano && can }
                 .distinctUntilChanged()

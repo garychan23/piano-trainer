@@ -59,6 +59,14 @@ practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-n
   loads, so each bar only needs fixing once (and a repeat of a bar is fixed everywhere it's played).
 - MusicXML and MIDI import still work as before.
 
+## What 0.5.0 adds
+- **Songs play through the connected piano by default.** In Listen the piano plays the song; in Play it
+  plays the hand you aren't playing. Notes go out on MIDI channel 4, the only channel on which the FP-90X
+  uses the sound selected on its panel. Settings has the on/off switch, a channel choice and a test chord.
+- **Play my part too** (practice options): the piano also plays your own hand or hands, softly.
+- Keys you're holding are never re-struck or released by the song (`PianoKeySharing`).
+- With the count-in or metronome on, piano notes are held back to match the phone's clicks.
+
 ## Project layout
 | Module | What it holds |
 |---|---|

@@ -56,6 +56,7 @@ class SongViewModel(app: Application) : AndroidViewModel(app) {
         val before = settings.value
         pianoApp.settings.update(block)
         // Wait mode is part of a run, so changing it starts the run again.
+        if (before.waitMode != settings.value.waitMode || before.guideMyPart != settings.value.guideMyPart) applyHandMutes()
         if (_session.value != null && before.waitMode != settings.value.waitMode) startGame()
     }
 
@@ -123,8 +124,11 @@ class SongViewModel(app: Application) : AndroidViewModel(app) {
     private fun applyHandMutes() {
         val p = player ?: return
         val playing = if (_mode.value == Mode.PLAY) _playHands.value else emptySet()
-        p.setMuted(Hand.RIGHT, Hand.RIGHT in playing)
-        p.setMuted(Hand.LEFT, Hand.LEFT in playing)
+        // In wait mode a guide note would only sound after you'd already played it.
+        val guide = settings.value.guideMyPart && !settings.value.waitMode
+        p.guideHands = if (guide) playing else emptySet()
+        p.setMuted(Hand.RIGHT, Hand.RIGHT in playing && !guide)
+        p.setMuted(Hand.LEFT, Hand.LEFT in playing && !guide)
     }
 
     /** Start (or restart) a scored run with a lead-in so the first notes fall from the top. */
@@ -170,6 +174,7 @@ class SongViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         _session.value?.end()
         player?.pause()
+        player?.guideHands = emptySet()
         player?.setMuted(Hand.RIGHT, false)
         player?.setMuted(Hand.LEFT, false)
         val ready = _ui.value as? SongUiState.Ready

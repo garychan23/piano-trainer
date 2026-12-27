@@ -1,5 +1,6 @@
 package com.pianotrainer.app.audio
 
+import com.pianotrainer.game.PianoKeySharing
 import com.pianotrainer.game.Timeline
 import com.pianotrainer.game.TimelineEvent
 import com.pianotrainer.midi.MidiConnectionManager
@@ -17,6 +18,9 @@ class PianoOutput(private val player: Player, private val midi: MidiConnectionMa
     /** Typical Bluetooth LE MIDI delay (connection interval + piano processing). */
     var linkLatencyMs: Double = 20.0
 
+    /** MIDI channel (1..16) the song is sent on. */
+    @Volatile var channel: Int = 4
+
     @Volatile private var thread: Thread? = null
     @Volatile private var events: List<TimelineEvent> = emptyList()
     @Volatile private var timeline: Timeline? = null
@@ -26,7 +30,8 @@ class PianoOutput(private val player: Player, private val midi: MidiConnectionMa
     fun start() {
         if (thread != null) return
         player.setSongMuted(true)
-        player.latencyOverrideMs = linkLatencyMs
+        player.pianoLinkMs = linkLatencyMs
+        midi.silencePiano() // in case an earlier connection dropped in the middle of a note
         thread = Thread(::run, "PianoMidiOut").apply {
             priority = Thread.MAX_PRIORITY
             isDaemon = true
@@ -40,33 +45,31 @@ class PianoOutput(private val player: Player, private val midi: MidiConnectionMa
         t.interrupt()
         runCatching { t.join(200) }
         player.setSongMuted(false)
-        player.latencyOverrideMs = null
-        midi.silencePiano()
+        player.pianoLinkMs = null
     }
 
     private fun run() {
-        val msg = ByteArray(3)
+        var ch = channel
+        val keys = PianoKeySharing(midi::isKeyHeld) { on, pitch, velocity -> midi.sendNote(ch, on, pitch, velocity) }
         var cursor = 0
         var lastHeard = Double.NaN
         var wasPlaying = false
-        val sounding = HashSet<Int>()
-        fun allOff() {
-            for (p in sounding) { msg[0] = 0x80.toByte(); msg[1] = p.toByte(); msg[2] = 0; midi.sendToPiano(msg) }
-            sounding.clear()
-        }
         while (thread === Thread.currentThread()) {
+            if (ch != channel) { keys.forceReleaseAll(); ch = channel }
+            keys.poll()
             val tl = player.timeline
             if (tl !== timeline) {
                 timeline = tl
                 events = tl?.events(includeClicks = false) ?: emptyList()
                 cursor = 0
                 lastHeard = Double.NaN
-                allOff()
+                keys.releaseAll()
             }
             val playing = player.isPlayingNow()
             if (!playing) {
-                if (wasPlaying) { allOff(); midi.silencePiano() }
+                if (wasPlaying) keys.releaseAll()
                 wasPlaying = false
+                lastHeard = Double.NaN // a seek while paused must not play the notes in between
                 LockSupport.parkNanos(5_000_000)
                 continue
             }
@@ -75,7 +78,7 @@ class PianoOutput(private val player: Player, private val midi: MidiConnectionMa
             val heard = player.heardSongMsAt(System.nanoTime() + (linkLatencyMs * 1e6).toLong())
             if (lastHeard.isNaN() || heard < lastHeard - 30.0 || heard > lastHeard + 1000.0) {
                 // Started, seeked or looped: jump the cursor and release anything still held.
-                allOff()
+                keys.releaseAll()
                 cursor = lowerBound(events, heard)
             }
             lastHeard = heard
@@ -85,25 +88,26 @@ class PianoOutput(private val player: Player, private val midi: MidiConnectionMa
                 val muted = (e.hand == Hand.RIGHT && st.mutedRight) || (e.hand == Hand.LEFT && st.mutedLeft)
                 when (e.type) {
                     TimelineEvent.Type.NOTE_ON -> if (!muted && player.isSongEventAudible(e.timeMs)) {
-                        msg[0] = 0x90.toByte(); msg[1] = e.pitch.toByte(); msg[2] = e.velocity.coerceIn(1, 127).toByte()
-                        if (midi.sendToPiano(msg)) sounding += e.pitch
+                        val guide = e.hand in player.guideHands
+                        keys.noteOn(e.hand, e.pitch, if (guide) (e.velocity * GUIDE_LEVEL).toInt() else e.velocity)
                     }
-                    TimelineEvent.Type.NOTE_OFF -> if (e.pitch in sounding) {
-                        msg[0] = 0x80.toByte(); msg[1] = e.pitch.toByte(); msg[2] = 0
-                        midi.sendToPiano(msg)
-                        sounding -= e.pitch
-                    }
+                    TimelineEvent.Type.NOTE_OFF -> keys.noteOff(e.hand, e.pitch)
                     TimelineEvent.Type.CLICK -> {}
                 }
             }
             LockSupport.parkNanos(1_000_000)
         }
-        allOff()
+        keys.forceReleaseAll()
     }
 
     private fun lowerBound(list: List<TimelineEvent>, ms: Double): Int {
         var lo = 0; var hi = list.size
         while (lo < hi) { val mid = (lo + hi) ushr 1; if (list[mid].timeMs < ms) lo = mid + 1 else hi = mid }
         return lo
+    }
+
+    private companion object {
+        /** Guide notes are softer than written, so you can still hear your own playing. */
+        const val GUIDE_LEVEL = 0.6f
     }
 }

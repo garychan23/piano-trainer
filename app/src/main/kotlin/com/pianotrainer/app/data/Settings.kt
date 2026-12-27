@@ -18,14 +18,23 @@ data class AppSettings(
     val waitMode: Boolean = false,
     /** Practice: one bar of clicks before starting. */
     val countIn: Boolean = true,
-    /** Play the song's notes through the connected piano instead of the phone. */
-    val soundOnPiano: Boolean = false,
+    /** Play the song's notes through the piano, whenever one is connected, instead of the phone. */
+    val soundOnPiano: Boolean = true,
+    /** In Play, also sound the hands you play yourself, as a guide. */
+    val guideMyPart: Boolean = false,
+    /**
+     * MIDI channel (1..16) songs are sent on. The FP-90X plays the sound selected on its panel
+     * on channel 4 only; the other channels get its basic General MIDI sounds.
+     */
+    val pianoChannel: Int = FP90X_CHANNEL,
     /** Where the PDF converter runs on the PC, e.g. "192.168.1.20:8765". */
     val converterAddress: String = "",
     /** Library order: RECENT, TITLE, ADDED or CUSTOM. */
     val librarySort: String = "RECENT",
 ) {
     val scoring: ScoringConfig get() = ScoringConfig(perfectMs, goodMs.coerceAtLeast(perfectMs))
+
+    companion object { const val FP90X_CHANNEL = 4 }
 }
 
 /** Small key-value store for calibration and scoring settings. */
@@ -42,7 +51,11 @@ class SettingsStore(context: Context) {
         goodMs = prefs.getFloat("goodMs", 100f).toDouble(),
         waitMode = prefs.getBoolean("waitMode", false),
         countIn = prefs.getBoolean("countIn", true),
-        soundOnPiano = prefs.getBoolean("soundOnPiano", false),
+        // "soundOnPiano" was the key while this was off by default; every save wrote it, so its
+        // false says nothing about what was wanted.
+        soundOnPiano = prefs.getBoolean("songOnPiano", true),
+        guideMyPart = prefs.getBoolean("guideMyPart", false),
+        pianoChannel = prefs.getInt("pianoChannel", AppSettings.FP90X_CHANNEL).coerceIn(1, 16),
         converterAddress = prefs.getString("converterAddress", "") ?: "",
         librarySort = prefs.getString("librarySort", "RECENT") ?: "RECENT",
     )
@@ -57,7 +70,9 @@ class SettingsStore(context: Context) {
             .putFloat("goodMs", s.goodMs.toFloat())
             .putBoolean("waitMode", s.waitMode)
             .putBoolean("countIn", s.countIn)
-            .putBoolean("soundOnPiano", s.soundOnPiano)
+            .putBoolean("songOnPiano", s.soundOnPiano)
+            .putBoolean("guideMyPart", s.guideMyPart)
+            .putInt("pianoChannel", s.pianoChannel)
             .putString("converterAddress", s.converterAddress.trim())
             .putString("librarySort", s.librarySort)
             .apply()

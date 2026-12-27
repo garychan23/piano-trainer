@@ -26,6 +26,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -45,7 +47,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
+import com.pianotrainer.app.data.AppSettings
 import com.pianotrainer.app.data.ConverterClient
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -146,6 +150,46 @@ fun SettingsScreen(onBack: () -> Unit, onCalibrate: () -> Unit) {
             }
             usb.forEach { d -> DeviceRow(Icons.Default.Usb, d.name, "USB MIDI") { midi.connectUsb(d) } }
             if (state is InputState.Connected) OutlinedButton(onClick = { midi.disconnect() }) { Text("Disconnect") }
+
+            HorizontalDivider()
+
+            // ---------------- Songs through the piano
+            Text("Songs through the piano", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("When a piano is connected, it plays the songs instead of the phone.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = settings.soundOnPiano, onCheckedChange = { on -> app.settings.update { it.copy(soundOnPiano = on) } })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = settings.pianoChannel == AppSettings.FP90X_CHANNEL,
+                    onClick = { app.settings.update { it.copy(pianoChannel = AppSettings.FP90X_CHANNEL) } },
+                    label = { Text("Sound set on the piano") },
+                )
+                FilterChip(
+                    selected = settings.pianoChannel == 1,
+                    onClick = { app.settings.update { it.copy(pianoChannel = 1) } },
+                    label = { Text("Basic piano") },
+                )
+            }
+            Text(
+                "\"Sound set on the piano\" uses whatever tone is selected on the FP-90X (MIDI channel 4). " +
+                    "\"Basic piano\" uses channel 1, which suits most other pianos.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val canSend by midi.canSendToPiano.collectAsStateWithLifecycle()
+            var testing by remember { mutableStateOf(false) }
+            OutlinedButton(enabled = canSend && !testing, onClick = {
+                testing = true
+                val channel = settings.pianoChannel
+                app.appScope.launch { // app scope, so the notes are released even if you leave this screen
+                    val chord = listOf(60, 64, 67)
+                    chord.forEach { midi.sendNote(channel, true, it, 80); delay(250) }
+                    delay(700)
+                    chord.forEach { midi.sendNote(channel, false, it, 0) }
+                    testing = false
+                }
+            }) { Text(if (canSend) "Play a test chord on the piano" else "Connect a piano to test") }
 
             HorizontalDivider()
 

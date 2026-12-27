@@ -22,8 +22,8 @@ android {
         applicationId = "com.pianotrainer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.4.3-m4"
+        versionCode = 9
+        versionName = "0.5.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
