@@ -23,7 +23,7 @@ data class TransportState(
 )
 
 /**
- * Song transport on top of the native synth: play/pause, seek, tempo 25–150 %, hand
+ * Song transport on top of the native synth: play/pause, seek, tempo 25–200 %, hand
  * muting, metronome and measure looping. Position is read straight from the audio
  * clock (no polling flows), so the game screen can call [positionMs] every frame.
  */
@@ -76,21 +76,24 @@ class Player internal constructor(private val synth: NativeSynth) {
      */
     @Volatile var pianoLinkMs: Double? = null
 
+    /** True while the phone and the piano both play the song. */
+    @Volatile var phonePlaysToo: Boolean = false
+
     /** Hands you play yourself that the piano also plays, softly, as a guide. */
     @Volatile var guideHands: Set<Hand> = emptySet()
 
     /**
      * Delay between rendering a moment of the song and hearing it. For phone audio that's what the
      * audio system reports plus the calibrated adjustment. When the piano plays the song it's the
-     * MIDI link's delay, unless the phone is clicking too: then the piano is held back to the
-     * phone's delay so notes and clicks land together.
+     * MIDI link's delay, unless the phone is clicking or playing along: then the piano is held back to the
+     * phone's delay so everything lands together.
      */
     fun outputLatencyMs(): Double {
         val link = pianoLinkMs ?: return phoneLatencyMs()
         val st = _state.value
         val pianoPlays = timeline?.notes?.isNotEmpty() == true && !(st.mutedRight && st.mutedLeft)
         if (!pianoPlays) return phoneLatencyMs()
-        return if (st.metronome || countIn != null) maxOf(link, phoneLatencyMs()) else link
+        return if (st.metronome || countIn != null || phonePlaysToo) maxOf(link, phoneLatencyMs()) else link
     }
 
     private fun phoneLatencyMs(): Double {
@@ -128,6 +131,9 @@ class Player internal constructor(private val synth: NativeSynth) {
 
     /** True while the clock is held at the wait-mode gate. */
     fun isWaiting(): Boolean = waitGateMs.isFinite() && positionMs() >= waitGateMs - 0.5
+
+    /** Sends the phone's sound to one audio device (an Android device id), or 0 for the usual one. */
+    fun setOutputDevice(id: Int) = synth.setOutputDevice(id)
 
     fun setSongMuted(muted: Boolean) = synth.setSongMuted(muted)
 
@@ -206,7 +212,7 @@ class Player internal constructor(private val synth: NativeSynth) {
     }
 
     fun setSpeed(speed: Float) {
-        val s = speed.coerceIn(0.25f, 1.5f)
+        val s = speed.coerceIn(MIN_SPEED, MAX_SPEED)
         synth.setSpeed(s)
         _state.update { it.copy(speed = s) }
     }
@@ -251,6 +257,9 @@ class Player internal constructor(private val synth: NativeSynth) {
     fun release() = synth.release()
 
     companion object {
+        const val MIN_SPEED = 0.25f
+        const val MAX_SPEED = 2f
+
         /** Creates the audio engine. Returns null if the SoundFont couldn't be loaded or audio couldn't start. */
         fun create(soundFontPath: String): Player? = NativeSynth.create(soundFontPath)?.let { Player(it) }
     }

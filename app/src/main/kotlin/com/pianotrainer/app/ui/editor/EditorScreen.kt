@@ -110,10 +110,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pianotrainer.app.ui.theme.PianoColors
+import com.pianotrainer.model.Accent
 import com.pianotrainer.model.EditedNote
 import com.pianotrainer.model.Hand
 import com.pianotrainer.model.Measure
 import com.pianotrainer.model.Pitch
+import com.pianotrainer.model.Roll
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -475,19 +477,20 @@ private fun DrawScope.drawRoll(
         val y = (range.last - n.pitch) * rowH
         drawRoundRect(fill, Offset(x + 1, y + 1), Size(w - 2, rowH - 2), CornerRadius(4f))
         if (i == selected) drawRoundRect(Color.White, Offset(x, y), Size(w, rowH), CornerRadius(4f), style = Stroke(3f))
-        val label = measurer.measure(noteName(n.pitch, flats), TextStyle(fontSize = labelSize, color = Color.Black, fontWeight = FontWeight.Bold))
+        val signs = (if (n.accent != null) " >" else "") + if (n.roll != null) " ~" else ""
+        val label = measurer.measure(noteName(n.pitch, flats) + signs, TextStyle(fontSize = labelSize, color = Color.Black, fontWeight = FontWeight.Bold))
         if (label.size.width < w - 4) drawText(label, topLeft = Offset(x + 4, y + (rowH - label.size.height) / 2))
     }
 }
 
 @Composable
-private fun ArrowBtn(icon: ImageVector, description: String, onClick: () -> Unit) {
+internal fun ArrowBtn(icon: ImageVector, description: String, onClick: () -> Unit) {
     FilledTonalIconButton(onClick = onClick, modifier = Modifier.size(40.dp)) { Icon(icon, description, Modifier.size(22.dp)) }
 }
 
 /** A small box for typing a note name ("F#4", "Bb3") with a button that applies it. */
 @Composable
-private fun NoteNameField(placeholder: String, button: String, flats: Boolean, onApply: (Int) -> Unit) {
+internal fun NoteNameField(placeholder: String, button: String, flats: Boolean, onApply: (Int) -> Unit) {
     var text by remember { mutableStateOf("") }
     val pitch = Pitch.parseOrNull(text)
     val apply = { pitch?.let { onApply(it) }; Unit }
@@ -571,6 +574,10 @@ private fun NoteTools(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     NoteNameField("F#4", "Set", flats) { p -> vm.updateSelected { it.copy(pitch = p) } }
                     LengthRow(sel.durationBeats) { len -> vm.updateSelected { it.copy(durationBeats = len) } }
+                    FilterChip(sel.accent != null, vm::nextAccent, { Text(accentLabel(sel.accent)) })
+                    if (s.notes.count { it.hand == sel.hand && it.offsetBeats == sel.offsetBeats } > 1 || sel.roll != null) {
+                        FilterChip(sel.roll != null, vm::nextRoll, { Text(rollLabel(sel.roll)) })
+                    }
                 }
             }
             else -> {
@@ -608,7 +615,10 @@ private fun MeasureInfo(s: EditorState) {
     }
 }
 
-private fun noteName(pitch: Int, flats: Boolean): String {
+internal fun accentLabel(a: Accent?) = when (a) { null -> "Accent"; Accent.NORMAL -> "Accent >"; Accent.STRONG -> "Accent ^" }
+internal fun rollLabel(r: Roll?) = when (r?.down) { null -> "Rolled"; false -> "Rolled up"; true -> "Rolled down" }
+
+internal fun noteName(pitch: Int, flats: Boolean): String {
     if (!flats || !Pitch.isBlackKey(pitch)) return Pitch.name(pitch)
     val up = Pitch.name(pitch + 1) // e.g. Bb4 is B4 lowered
     return up[0] + "b" + up.substring(1)
@@ -623,7 +633,7 @@ private fun lengthLabel(beats: Double): String {
 }
 
 @Composable
-private fun LengthRow(current: Double, onPick: (Double) -> Unit) {
+internal fun LengthRow(current: Double, onPick: (Double) -> Unit) {
     val dotted = LENGTHS.any { abs(current - it.first * 1.5) < 1e-6 }
     val base = if (dotted) current / 1.5 else current
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

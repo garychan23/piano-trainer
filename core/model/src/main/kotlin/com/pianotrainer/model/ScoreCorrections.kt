@@ -11,6 +11,8 @@ data class EditedNote(
     val durationBeats: Double,
     val hand: Hand,
     val velocity: Int = Note.DEFAULT_VELOCITY,
+    val accent: Accent? = null,
+    val roll: Roll? = null,
 ) {
     init {
         require(pitch in 0..127) { "pitch $pitch out of range" }
@@ -51,7 +53,7 @@ data class ScoreCorrections(
             val kept = notes.filter { it.measureIndex !in replacedIdx }
             val added = replaced.flatMap { m ->
                 measures.getValue(m.writtenIndex).map { e ->
-                    Note(e.pitch, m.startBeat + e.offsetBeats, e.durationBeats, e.hand, e.velocity, m.index)
+                    Note(e.pitch, m.startBeat + e.offsetBeats, e.durationBeats, e.hand, e.velocity, m.index, accent = e.accent, roll = e.roll)
                 }
             }
             notes = (kept + added).sortedWith(compareBy<Note> { it.startBeat }.thenBy { it.pitch })
@@ -71,7 +73,7 @@ data class ScoreCorrections(
         fun notesOf(song: Song, writtenIndex: Int): List<EditedNote> {
             val m = song.measures.firstOrNull { it.writtenIndex == writtenIndex } ?: return emptyList()
             return song.notes.filter { it.measureIndex == m.index }
-                .map { EditedNote(it.pitch, it.startBeat - m.startBeat, it.durationBeats, it.hand, it.velocity) }
+                .map { EditedNote(it.pitch, it.startBeat - m.startBeat, it.durationBeats, it.hand, it.velocity, it.accent, it.roll) }
                 .sortedWith(NOTE_ORDER)
         }
     }

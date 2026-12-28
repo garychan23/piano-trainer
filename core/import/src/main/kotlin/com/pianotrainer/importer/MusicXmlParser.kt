@@ -1,11 +1,13 @@
 package com.pianotrainer.importer
 
+import com.pianotrainer.model.Accent
 import com.pianotrainer.model.DynamicMark
 import com.pianotrainer.model.Hand
 import com.pianotrainer.model.KeySignature
 import com.pianotrainer.model.Measure
 import com.pianotrainer.model.Note
 import com.pianotrainer.model.Pitch
+import com.pianotrainer.model.Roll
 import com.pianotrainer.model.Song
 import com.pianotrainer.model.TempoChange
 import com.pianotrainer.model.TimeSignature
@@ -20,7 +22,7 @@ import kotlin.math.roundToInt
  * Parses uncompressed `score-partwise` MusicXML into a [Song].
  *
  * Handles: chords, rests, backup/forward (multiple voices), ties, grace notes (skipped),
- * key and time signature changes, tempo (`<sound tempo>` and `<metronome>`), dynamics,
+ * accents, rolled chords, key and time signature changes, tempo (`<sound tempo>` and `<metronome>`), dynamics,
  * repeat barlines with 1st/2nd endings, and D.C./D.S./Fine/Coda via `<sound>` attributes.
  * Repeats are unrolled so the resulting notes are in performance order.
  */
@@ -58,6 +60,12 @@ class MusicXmlParser {
         val tieStop: Boolean,
         /** From the note's own `dynamics` attribute (percent of forte), as recordings are saved. */
         val velocity: Int?,
+        /** Notes written as one chord share this number. */
+        val chord: Int,
+        var accent: Accent? = null,
+        var roll: Roll? = null,
+        /** The roll sign's own number, which ties signs on the two staves together. */
+        val rollNumber: String? = null,
     )
 
     private class WrittenMeasure(val index: Int) {
@@ -121,6 +129,7 @@ class MusicXmlParser {
                 var cursor = 0.0
                 var maxCursor = 0.0
                 var lastNoteStart = 0.0
+                var chord = wm.events.size // unique within the measure, also across parts
 
                 for (node in measureEl.childElements()) {
                     when (node.tagName) {
@@ -146,6 +155,7 @@ class MusicXmlParser {
                             val start = if (isChord) lastNoteStart else cursor
                             if (!isChord) {
                                 lastNoteStart = cursor
+                                chord = wm.events.size
                                 cursor += dur
                                 maxCursor = maxOf(maxCursor, cursor)
                             }
@@ -158,6 +168,9 @@ class MusicXmlParser {
                                 val voice = node.child("voice")?.text()?.toIntOrNull() ?: 1
                                 val ties = node.children("tie").map { it.getAttribute("type") } +
                                     (node.child("notations")?.children("tied")?.map { it.getAttribute("type") } ?: emptyList())
+                                val notations = node.children("notations")
+                                val signs = notations.flatMap { it.children("articulations") }
+                                val arpeggiate = notations.firstNotNullOfOrNull { it.child("arpeggiate") }
                                 wm.events += WrittenEvent(
                                     pos = start,
                                     pitch = Pitch.fromStep(step, alter, octave),
@@ -168,6 +181,14 @@ class MusicXmlParser {
                                     tieStop = "stop" in ties,
                                     velocity = node.getAttribute("dynamics").toDoubleOrNull()
                                         ?.let { (it / 100.0 * 90.0).roundToInt().coerceIn(1, 127) },
+                                    chord = chord,
+                                    accent = when {
+                                        signs.any { it.child("strong-accent") != null } -> Accent.STRONG
+                                        signs.any { it.child("accent") != null } -> Accent.NORMAL
+                                        else -> null
+                                    },
+                                    roll = arpeggiate?.let { Roll(down = it.getAttribute("direction") == "down") },
+                                    rollNumber = arpeggiate?.getAttribute("number")?.ifBlank { null },
                                 )
                             }
                         }
@@ -189,8 +210,35 @@ class MusicXmlParser {
                 }
             }
         }
+        measures.forEach { spreadChordSigns(it.events) }
         assignEndings(measures)
         return measures
+    }
+
+    /**
+     * Accents and roll signs belong to whole chords, but converters often write them on one note only.
+     * A roll sign beside a single note, or signs with the same number on both staves, stand for one
+     * roll through both hands.
+     */
+    private fun spreadChordSigns(events: List<WrittenEvent>) {
+        for (notes in events.groupBy { it.chord }.values) {
+            notes.mapNotNull { it.accent }.maxOrNull()?.let { a -> notes.forEach { it.accent = a } }
+            notes.firstNotNullOfOrNull { it.roll }?.let { r -> notes.forEach { it.roll = r } }
+        }
+        for (together in events.groupBy { (it.pos * 1e6).roundToInt() }.values) {
+            val rolled = together.filter { it.roll != null }
+            if (rolled.isEmpty() || together.map { it.hand }.distinct().size < 2) continue
+            val numbered = rolled.filter { it.rollNumber != null }.groupBy { it.rollNumber }
+                .values.any { g -> g.map { it.hand }.distinct().size == 2 }
+            if (rolled.size == 1 || numbered) {
+                val roll = rolled[0].roll!!.copy(acrossHands = true)
+                together.forEach { it.roll = roll }
+            }
+        }
+        // One note alone can't be rolled.
+        for (e in events) {
+            if (e.roll?.acrossHands == false && events.count { it.roll != null && it.hand == e.hand && abs(it.pos - e.pos) < 1e-6 } < 2) e.roll = null
+        }
     }
 
     private fun parseDirection(dir: Element, pos: Double, wm: WrittenMeasure) {
@@ -379,7 +427,7 @@ class MusicXmlParser {
 
         // Merge ties in performance order.
         events.sortWith(compareBy({ it.start }, { it.e.pitch }))
-        class Building(val pitch: Int, val start: Double, var duration: Double, val hand: Hand, val measure: Int, val voice: Int, val velocity: Int?)
+        class Building(val pitch: Int, val start: Double, var duration: Double, val hand: Hand, val measure: Int, val voice: Int, val velocity: Int?, val accent: Accent?, val roll: Roll?)
         val open = HashMap<Pair<Hand, Int>, Building>()
         val done = mutableListOf<Building>()
         for (ev in events) {
@@ -390,7 +438,7 @@ class MusicXmlParser {
                 existing
             } else {
                 existing?.let { done += it; open.remove(key) }
-                Building(ev.e.pitch, ev.start, ev.e.duration, ev.e.hand, ev.measureIndex, ev.e.voice, ev.e.velocity)
+                Building(ev.e.pitch, ev.start, ev.e.duration, ev.e.hand, ev.measureIndex, ev.e.voice, ev.e.velocity, ev.e.accent, ev.e.roll)
             }
             if (ev.e.tieStart) open[key] = b else { open.remove(key); done += b }
         }
@@ -400,7 +448,11 @@ class MusicXmlParser {
         val notes = done.distinct()
             .groupBy { Triple(it.hand, it.pitch, (it.start * 1e6).roundToInt()) }
             .map { (_, list) -> list.maxBy { it.duration } }
-            .map { Note(it.pitch, it.start, it.duration, it.hand, it.velocity ?: velocityAt(it.start), it.measure, it.voice) }
+            .map {
+                // A note's own loudness was measured as played, so an accent is already part of it.
+                val velocity = it.velocity ?: velocityAt(it.start).let { v -> it.accent?.applyTo(v) ?: v }
+                Note(it.pitch, it.start, it.duration, it.hand, velocity, it.measure, it.voice, it.accent, it.roll)
+            }
             .sortedWith(compareBy({ it.startBeat }, { it.pitch }))
 
         val tempoList = tempos.sortedBy { it.beat }.ifEmpty { listOf(TempoChange(0.0, Song.DEFAULT_BPM)) }

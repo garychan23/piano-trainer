@@ -14,7 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pianotrainer.app.ui.components.TempoDialog
 import com.pianotrainer.app.ui.theme.PianoColors
 import com.pianotrainer.game.KeyboardLayout
 import com.pianotrainer.input.InputState
@@ -76,7 +79,8 @@ import com.pianotrainer.model.Pitch
 import com.pianotrainer.model.TimeSignature
 import kotlinx.coroutines.delay
 
-internal val TIME_SIGNATURES = listOf(TimeSignature(4, 4), TimeSignature(3, 4), TimeSignature(2, 4), TimeSignature(6, 8))
+internal val TIME_SIGNATURES = listOf(TimeSignature(4, 4), TimeSignature(3, 4), TimeSignature(2, 4), TimeSignature(6, 8), TimeSignature(12, 8))
+private val RECORD_TEMPOS = 20..300
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -176,6 +180,11 @@ private fun Clock(vm: RecordViewModel) {
 
 @Composable
 private fun MetronomeOptions(s: RecordSettings, enabled: Boolean, update: ((RecordSettings) -> RecordSettings) -> Unit) {
+    var typing by remember { mutableStateOf(false) }
+    if (typing) TempoDialog(s.bpm, RECORD_TEMPOS, "How fast the metronome clicks. In 6/8 and 12/8 each click is a dotted quarter.", { typing = false }) { bpm ->
+        update { it.copy(bpm = bpm) }
+        typing = false
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -190,11 +199,11 @@ private fun MetronomeOptions(s: RecordSettings, enabled: Boolean, update: ((Reco
         }
         if (s.metronome) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { update { it.copy(bpm = (it.bpm - 4).coerceAtLeast(30)) } }, enabled = enabled) { Icon(Icons.Default.Remove, "Slower") }
-                Text("${s.bpm} beats/min", Modifier.widthIn(min = 104.dp), textAlign = TextAlign.Center)
-                IconButton(onClick = { update { it.copy(bpm = (it.bpm + 4).coerceAtMost(220)) } }, enabled = enabled) { Icon(Icons.Default.Add, "Faster") }
+                IconButton(onClick = { update { it.copy(bpm = (it.bpm - 4).coerceAtLeast(RECORD_TEMPOS.first)) } }, enabled = enabled) { Icon(Icons.Default.Remove, "Slower") }
+                OutlinedButton(onClick = { typing = true }, enabled = enabled) { Text("${s.bpm} beats/min") }
+                IconButton(onClick = { update { it.copy(bpm = (it.bpm + 4).coerceAtMost(RECORD_TEMPOS.last)) } }, enabled = enabled) { Icon(Icons.Default.Add, "Faster") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TIME_SIGNATURES.forEach { ts ->
                     FilterChip(s.timeSignature == ts, { update { it.copy(timeSignature = ts) } }, { Text("$ts") }, enabled = enabled)
                 }

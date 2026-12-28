@@ -11,9 +11,11 @@ import com.pianotrainer.app.PianoApplication
 import com.pianotrainer.app.data.OmrMeasureBox
 import com.pianotrainer.app.data.OmrSongData
 import com.pianotrainer.game.Timeline
+import com.pianotrainer.model.Accent
 import com.pianotrainer.model.EditedNote
 import com.pianotrainer.model.Hand
 import com.pianotrainer.model.Measure
+import com.pianotrainer.model.Roll
 import com.pianotrainer.model.ScoreCorrections
 import com.pianotrainer.model.Song
 import com.pianotrainer.playback.Player
@@ -192,6 +194,31 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         notes[i] = new
         setNotes(notes, new)
         if (new.pitch != old.pitch) preview(new.pitch)
+    }
+
+    /** Changes the selected note and every note its hand strikes with it: accents and rolls belong to chords. */
+    private fun updateChord(transform: (EditedNote) -> EditedNote) {
+        val notes = notesOf(current)
+        val sel = selected?.let(notes::getOrNull) ?: return
+        var keep = sel
+        setNotes(notes.map { n -> if (n.hand == sel.hand && n.offsetBeats == sel.offsetBeats) transform(n).also { if (n === sel) keep = it } else n }, keep)
+    }
+
+    /** No accent, then >, then ^, and round again. */
+    fun nextAccent() {
+        val now = selected?.let(notesOf(current)::getOrNull)?.accent
+        val next = when (now) { null -> Accent.NORMAL; Accent.NORMAL -> Accent.STRONG; Accent.STRONG -> null }
+        updateChord { n ->
+            val plain = n.accent?.removeFrom(n.velocity) ?: n.velocity
+            n.copy(accent = next, velocity = next?.applyTo(plain) ?: plain)
+        }
+    }
+
+    /** Struck together, then rolled up, then rolled down, and round again. */
+    fun nextRoll() {
+        val now = selected?.let(notesOf(current)::getOrNull)?.roll
+        val next = when (now?.down) { null -> Roll(); false -> Roll(down = true); true -> null }
+        updateChord { it.copy(roll = next) }
     }
 
     fun addNote(pitch: Int, offsetBeats: Double, durationBeats: Double, hand: Hand) {

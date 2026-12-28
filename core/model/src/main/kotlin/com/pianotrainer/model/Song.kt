@@ -1,10 +1,34 @@
 package com.pianotrainer.model
 
+import kotlin.math.roundToInt
+
 /**
  * Which hand plays a note. Treble staff = RIGHT, bass staff = LEFT (per the spec),
  * with clef/track heuristics for files that don't use a grand staff.
  */
 enum class Hand { RIGHT, LEFT }
+
+/** A sign asking for a note to be played louder than those around it. */
+enum class Accent(private val factor: Double) {
+    /** The usual ">" sign. */
+    NORMAL(1.2),
+    /** The heavier "^" sign (marcato). */
+    STRONG(1.35);
+
+    /** How hard to strike a note that would otherwise be played at [velocity]. */
+    fun applyTo(velocity: Int): Int = (velocity * factor + 6).toInt().coerceIn(1, 127)
+
+    /** The other way round: how hard a note accented to [velocity] would be struck without the sign. */
+    fun removeFrom(velocity: Int): Int = ((velocity - 6) / factor).roundToInt().coerceIn(1, 127)
+}
+
+/** A rolled (arpeggiated) chord: its notes are struck one after another instead of together. */
+data class Roll(
+    /** From the top note down; most rolls go up. */
+    val down: Boolean = false,
+    /** One roll running through both hands, instead of each hand rolling its own notes. */
+    val acrossHands: Boolean = false,
+)
 
 /**
  * One note in the performance timeline.
@@ -26,6 +50,10 @@ data class Note(
     /** Index into [Song.measures] (performance order). */
     val measureIndex: Int = 0,
     val voice: Int = 1,
+    /** The accent sign on the note, if any. [velocity] already allows for it. */
+    val accent: Accent? = null,
+    /** Set when the note belongs to a rolled chord. [startBeat] is still where the chord is written. */
+    val roll: Roll? = null,
 ) {
     val endBeat: Double get() = startBeat + durationBeats
 

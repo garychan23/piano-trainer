@@ -1,8 +1,10 @@
 package com.pianotrainer.app.data
 
 import com.pianotrainer.importer.ImportException
+import com.pianotrainer.model.Accent
 import com.pianotrainer.model.EditedNote
 import com.pianotrainer.model.Hand
+import com.pianotrainer.model.Roll
 import com.pianotrainer.model.ScoreCorrections
 import org.json.JSONArray
 import org.json.JSONObject
@@ -146,6 +148,10 @@ object CorrectionsJson {
             ms.put(idx.toString(), JSONArray(notes.map { n ->
                 JSONObject().put("p", n.pitch).put("o", n.offsetBeats).put("d", n.durationBeats)
                     .put("h", if (n.hand == Hand.LEFT) "L" else "R").put("v", n.velocity)
+                    .apply {
+                        n.accent?.let { put("a", it.name) }
+                        n.roll?.let { put("r", (if (it.down) "down" else "up") + if (it.acrossHands) "2" else "") }
+                    }
             }))
         }
         o.put("measures", ms)
@@ -162,7 +168,9 @@ object CorrectionsJson {
                 measures[key.toInt()] = List(a.length()) { i ->
                     val n = a.getJSONObject(i)
                     EditedNote(n.getInt("p"), n.getDouble("o"), n.getDouble("d"),
-                        if (n.optString("h") == "L") Hand.LEFT else Hand.RIGHT, n.optInt("v", 80))
+                        if (n.optString("h") == "L") Hand.LEFT else Hand.RIGHT, n.optInt("v", 80),
+                        accent = Accent.entries.firstOrNull { it.name == n.optString("a") },
+                        roll = n.optString("r").ifEmpty { null }?.let { Roll(down = it.startsWith("down"), acrossHands = it.endsWith("2")) })
                 }
             }
         }

@@ -1,15 +1,22 @@
 package com.pianotrainer.transcribe
 
+import com.pianotrainer.model.Roll
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.ln
 
-/** Notes struck together. */
-internal class Chord(val timeMs: Double, val notes: List<RecordedNote>)
+/** Notes struck together, or rolled: then [timeMs] is the first note's time and [lastMs] the last one's. */
+internal class Chord(val timeMs: Double, val notes: List<RecordedNote>, val roll: Roll? = null) {
+    val lastMs: Double get() = if (roll == null) timeMs else notes.maxOf { it.startMs }
+}
 
 /** Where each chord falls in musical time, counted in ticks from the first beat. */
-internal class Rhythm(val ticks: IntArray, val beatMs: Double, val beatTicks: Int, private val times: DoubleArray) {
+internal class Rhythm(
+    val ticks: IntArray, val beatMs: Double, val beatTicks: Int, private val times: DoubleArray,
+    /** How badly the notes fit (lower is better); only comparable between readings of the same take. */
+    val cost: Double = 0.0,
+) {
     val quarterBpm: Double get() = 60_000.0 / (beatMs * TPQ / beatTicks)
 
     /** Musical position of any moment, following the tempo the person actually played at. */
@@ -64,7 +71,14 @@ internal class BeatGrid private constructor(val ticks: Int, val phases: IntArray
 
 internal object RhythmFinder {
     /** Groups notes struck (nearly) together; people never hit all keys of a chord at the same instant. */
-    fun chords(notes: List<RecordedNote>): List<Chord> {
+    fun chords(notes: List<RecordedNote>, findRolls: Boolean = true): List<Chord> {
+        val rolls = if (findRolls) RollFinder.find(notes) else emptyList()
+        if (rolls.isEmpty()) return struck(notes)
+        val rolled = rolls.flatMapTo(HashSet()) { r -> r.notes.map { it.id } }
+        return (struck(notes.filter { it.id !in rolled }) + rolls).sortedBy { it.timeMs }
+    }
+
+    private fun struck(notes: List<RecordedNote>): List<Chord> {
         val out = mutableListOf<Chord>()
         var cur = mutableListOf<RecordedNote>()
         for (n in notes.sortedBy { it.startMs }) {
@@ -85,33 +99,36 @@ internal object RhythmFinder {
     /** The beat is known, so each chord only has to find its place in it. */
     fun withClick(chords: List<Chord>, grid: BeatGrid, beatMs: Double): Rhythm {
         val times = DoubleArray(chords.size) { chords[it].timeMs }
+        val last = DoubleArray(chords.size) { chords[it].lastMs }
         // Playing steadily behind (or ahead of) the click is common, and an uncalibrated phone adds
         // its own delay, so remove whatever constant shift makes the rhythm simplest.
         var best: Pair<Double, IntArray>? = null
         val reach = minOf(140.0, beatMs / 5)
         var shift = -reach
         while (shift <= reach + 1e-9) {
-            val (c, ticks) = snap(times, grid, beatMs, shift)
+            val (c, ticks) = snap(times, last, grid, beatMs, shift)
             val cost = c + abs(shift) / 40.0
             if (best == null || cost < best.first) best = cost to ticks
             shift += reach / 12
         }
-        return Rhythm(best!!.second, beatMs, grid.ticks, times)
+        return Rhythm(best!!.second, beatMs, grid.ticks, times, best.first)
     }
 
-    private fun snap(times: DoubleArray, grid: BeatGrid, beatMs: Double, shiftMs: Double): Pair<Double, IntArray> {
+    private fun snap(times: DoubleArray, last: DoubleArray, grid: BeatGrid, beatMs: Double, shiftMs: Double): Pair<Double, IntArray> {
         class Cell(val beat: Int, val phase: Int, val cost: Double, val prev: Cell?)
         val sigma = (beatMs * 0.045).coerceIn(16.0, 34.0)
         var cells = emptyList<Cell>()
         for ((i, time) in times.withIndex()) {
             val x = (time - shiftMs) / beatMs * grid.ticks
+            // Some people start a rolled chord on the beat, others end it there.
+            val xLast = (last[i] - shiftMs) / beatMs * grid.ticks
             val next = ArrayList<Cell>()
             val b0 = floor(x / grid.ticks).toInt()
-            for (beat in b0 - 1..b0 + 1) for (ph in grid.phases.indices) {
+            for (beat in b0 - 1..floor(xLast / grid.ticks).toInt() + 1) for (ph in grid.phases.indices) {
                 val tick = beat * grid.ticks + grid.phases[ph]
-                if (tick < 0 || abs(tick - x) > grid.ticks * 0.55) continue
-                val dev = (tick - x) / grid.ticks * beatMs / sigma
-                val local = (dev * dev / 2).coerceAtMost(12.0) + grid.cost[ph]
+                if (tick < 0 || minOf(abs(tick - x), abs(tick - xLast)) > grid.ticks * 0.55) continue
+                fun misfit(at: Double) = ((tick - at) / grid.ticks * beatMs / sigma).let { it * it / 2 }.coerceAtMost(12.0)
+                val local = minOf(misfit(x), if (last[i] > times[i]) misfit(xLast) + 0.5 else 12.0) + grid.cost[ph]
                 if (i == 0) { next += Cell(beat, ph, local, null); continue }
                 var bestPrev: Cell? = null
                 var bestCost = Double.POSITIVE_INFINITY

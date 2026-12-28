@@ -46,6 +46,7 @@ internal class MeasureWriter(
             cuts += a to v
             a += v.ticks
         }
+        val begins = p.block != null && p.start == p.block.start // not tied over from the bar before
         return cuts.mapIndexed { i, (tick, value) ->
             ScoreEvent(
                 tick = tick - from, value = value, ticks = value.ticks, hidden = hidden,
@@ -56,7 +57,9 @@ internal class MeasureWriter(
                         tieStop = i > 0 || p.start > p.block!!.start,
                     )
                 },
-                graces = if (i == 0 && p.block != null && p.start == p.block.start) {
+                accent = if (i == 0 && begins) p.block.accent else null,
+                roll = if (i == 0 && begins) p.block.roll else null,
+                graces = if (i == 0 && begins) {
                     p.block.graces.map { ScoreNote(it.pitch, KeyFinder.spell(it.pitch, fifths), it.velocity, it.id) }
                 } else emptyList(),
             )
@@ -103,7 +106,13 @@ internal class MeasureWriter(
 
     private fun longAllowed(v: NoteValue, pos: Int, rest: Boolean): Boolean {
         val end = pos + v.ticks
-        if (ts.isCompound) return if (rest) v.ticks == 36 || (v.ticks == 72 && pos % 72 == 0) else v.ticks == 36 || v.ticks == 72
+        if (ts.isCompound) return when (v.ticks) {
+            36 -> true
+            // In 12/8 nothing hides the middle of the bar.
+            72 -> pos % 72 == 0 || (!rest && ts.numerator != 12)
+            144 -> !rest && pos == 0
+            else -> false
+        }
         return when (v.ticks) {
             24 -> true
             36 -> !rest && !(ts.numerator == 4 && pos.mod(96) == 24)
@@ -175,6 +184,7 @@ internal class MeasureWriter(
 
     private companion object {
         val LONG = listOf(
+            NoteValue(NoteType.WHOLE, dotted = true), // a whole bar of 12/8
             NoteValue(NoteType.WHOLE), NoteValue(NoteType.HALF, dotted = true), NoteValue(NoteType.HALF),
             NoteValue(NoteType.QUARTER, dotted = true), NoteValue(NoteType.QUARTER),
         )

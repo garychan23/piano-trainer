@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pianotrainer.app.PianoApplication
+import com.pianotrainer.app.ui.components.SongSoundPicker
 import com.pianotrainer.app.ui.theme.PianoColors
 import com.pianotrainer.input.InputState
 import kotlin.math.roundToInt
@@ -154,12 +155,9 @@ fun SettingsScreen(onBack: () -> Unit, onCalibrate: () -> Unit) {
             HorizontalDivider()
 
             // ---------------- Songs through the piano
-            Text("Songs through the piano", style = MaterialTheme.typography.titleMedium)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("When a piano is connected, it plays the songs instead of the phone.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.width(12.dp))
-                Switch(checked = settings.soundOnPiano, onCheckedChange = { on -> app.settings.update { it.copy(soundOnPiano = on) } })
-            }
+            Text("Where songs play", style = MaterialTheme.typography.titleMedium)
+            Text("When a piano is connected, play songs and recordings on:", style = MaterialTheme.typography.bodyMedium)
+            SongSoundPicker(settings.songSound) { s -> app.settings.update { it.copy(songSound = s) } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = settings.pianoChannel == AppSettings.FP90X_CHANNEL,
