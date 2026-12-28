@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,7 +59,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import com.pianotrainer.app.data.SongSound
+import com.pianotrainer.app.ui.components.SongSoundPicker
+import com.pianotrainer.app.ui.components.TempoDialog
+import com.pianotrainer.game.Timeline
 import com.pianotrainer.game.SongSummary
 import com.pianotrainer.importer.MusicXmlParser
 import com.pianotrainer.input.InputState
@@ -76,6 +82,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pianotrainer.app.ui.theme.PianoColors
 import com.pianotrainer.model.Hand
 import kotlinx.coroutines.delay
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 @Composable
@@ -110,6 +118,8 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
     val midiState by vm.midiState.collectAsStateWithLifecycle()
     var showLoopDialog by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
+    var showTempo by remember { mutableStateOf(false) }
+    val writtenTempo = remember(timeline) { writtenTempo(timeline) }
     val settings by vm.settings.collectAsStateWithLifecycle()
     val canSendToPiano by vm.canSendToPiano.collectAsStateWithLifecycle()
 
@@ -164,13 +174,19 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
                     Icon(if (transport.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (transport.playing) "Pause" else "Play")
                 }
             }
-            Text("${(transport.speed * 100).roundToInt()}%", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(40.dp))
+            Column(
+                Modifier.width(56.dp).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Type a tempo") { showTempo = true }.padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("${beatSign(timeline)}=${(writtenTempo * transport.speed).roundToInt()}", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                Text("${(transport.speed * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             var speedDrag by remember { mutableFloatStateOf(transport.speed) }
             LaunchedEffect(transport.speed) { speedDrag = transport.speed }
             Slider(
                 value = speedDrag,
                 onValueChange = { speedDrag = (it * 20).roundToInt() / 20f; player.setSpeed(speedDrag) }, // 5 % steps
-                valueRange = 0.25f..1.5f,
+                valueRange = Player.MIN_SPEED..Player.MAX_SPEED,
                 modifier = Modifier.width(120.dp),
             )
             Spacer(Modifier.weight(1f))
@@ -227,7 +243,7 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
             FallingNotesView(timeline, s.keyboard, player, Modifier.fillMaxSize(), session = session)
             if (mode == Mode.PLAY) GameHud(
                 session, midiState, player, settings.waitMode,
-                accompaniment = accompanimentLabel(playHands, settings.guideMyPart && !settings.waitMode, settings.soundOnPiano && canSendToPiano),
+                accompaniment = accompanimentLabel(playHands, settings.guideMyPart && !settings.waitMode, if (canSendToPiano) settings.songSound else SongSound.PHONE),
                 onOpenSettings, Modifier.align(Alignment.TopEnd).padding(12.dp))
         }
     }
@@ -263,6 +279,13 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
 
     summary?.let { SummaryDialog(it, vm.summaryWasWaitMode, onPlayAgain = { vm.startGame() }, onClose = { vm.dismissSummary() }) }
 
+    if (showTempo) TempoDialog(
+        current = (writtenTempo * transport.speed).roundToInt(),
+        range = ceil(writtenTempo * Player.MIN_SPEED).toInt()..floor(writtenTempo * Player.MAX_SPEED).toInt(),
+        note = "The song starts at ${writtenTempo.roundToInt()} as written. Tempo changes along the way keep their proportion.",
+        onDismiss = { showTempo = false },
+    ) { bpm -> player.setSpeed((bpm / writtenTempo).toFloat()); showTempo = false }
+
     if (showOptions) {
         AlertDialog(
             onDismissRequest = { showOptions = false },
@@ -275,12 +298,12 @@ private fun ReadyContent(s: SongUiState.Ready, vm: SongViewModel, onBack: () -> 
                     OptionRow("Count-in", "One bar of clicks before the song starts in Play.", settings.countIn) { on ->
                         vm.updateSettings { it.copy(countIn = on) }
                     }
-                    OptionRow(
-                        "Play through the piano",
-                        if (canSendToPiano) "The piano plays the song with its own sound. Turn off to use the phone."
-                        else "When a piano is connected, it plays the song with its own sound.",
-                        settings.soundOnPiano,
-                    ) { on -> vm.updateSettings { it.copy(soundOnPiano = on) } }
+                    Text("Play the song on", fontWeight = FontWeight.SemiBold)
+                    if (!canSendToPiano) Text(
+                        "This applies when a piano is connected. Until then the phone plays.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SongSoundPicker(settings.songSound) { s -> vm.updateSettings { it.copy(songSound = s) } }
                     OptionRow(
                         "Play my part too",
                         "In Play, also sound the hand or hands you're playing, softly on the piano. Not used in wait mode.",
@@ -305,15 +328,27 @@ private fun OptionRow(title: String, detail: String, checked: Boolean, enabled: 
 }
 
 /** What sounds besides your own playing in Play, or null when nothing does. */
-private fun accompanimentLabel(playHands: Set<Hand>, guide: Boolean, onPiano: Boolean): String? {
+private fun accompanimentLabel(playHands: Set<Hand>, guide: Boolean, sound: SongSound): String? {
     val part = when {
         guide -> "both hands"
         playHands == setOf(Hand.RIGHT) -> "the left hand"
         playHands == setOf(Hand.LEFT) -> "the right hand"
         else -> return null
     }
-    return "${if (onPiano) "Piano" else "Phone"} plays $part"
+    return when (sound) {
+        SongSound.PHONE -> "Phone plays $part"
+        SongSound.PIANO -> "Piano plays $part"
+        SongSound.BOTH -> "Phone and piano play $part"
+    }
 }
+
+private fun isCompound(t: Timeline) = t.song.measures.firstOrNull()?.timeSignature?.let { it.denominator == 8 && it.numerator % 3 == 0 && it.numerator > 3 } == true
+
+/** The note that gets one beat: a dotted quarter in 6/8 or 12/8. */
+private fun beatSign(t: Timeline) = if (isCompound(t)) "♩." else "♩"
+
+/** The song's starting tempo in beats per minute, as a metronome counts them. */
+private fun writtenTempo(t: Timeline): Double = t.song.tempoMap.bpmAt(0.0) / if (isCompound(t)) 1.5 else 1.0
 
 @Composable
 private fun GameHud(session: GameSession?, midiState: InputState, player: Player, waitMode: Boolean, accompaniment: String?, onOpenSettings: () -> Unit, modifier: Modifier) {

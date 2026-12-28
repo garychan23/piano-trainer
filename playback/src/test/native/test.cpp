@@ -30,5 +30,11 @@ int main(int, char** argv) {
   e.seek(-500); run(e, 10); printf("neg pos %.1f\n", e.positionMs()); assert(e.positionMs() < 0);
   // 5) end of song stops
   e.setWaitGate(1e18); e.seek(2900); e.play(); run(e, 2000); printf("playing at end: %d pos %.1f\n", e.isPlaying(), e.positionMs()); assert(!e.isPlaying());
+  // 6) changing the output device reopens once; a refused device falls back; a late error for an old stream is ignored
+  int n = oboe::AudioStreamBuilder::opened;
+  e.setOutputDevice(7); assert(oboe::AudioStreamBuilder::device == 7 && oboe::AudioStreamBuilder::opened == n + 1);
+  e.setOutputDevice(7); assert(oboe::AudioStreamBuilder::opened == n + 1);
+  e.onErrorAfterClose(nullptr, oboe::Result::ErrorDisconnected); assert(oboe::AudioStreamBuilder::opened == n + 1);
+  e.setOutputDevice(99); assert(oboe::AudioStreamBuilder::device == 0); assert(e.outputLatencyMs() > 0);
   puts("ALL OK");
 }

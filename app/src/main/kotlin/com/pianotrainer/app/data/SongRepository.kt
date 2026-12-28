@@ -151,16 +151,31 @@ class SongRepository(
         return song.copy(measures = measures)
     }
 
+    /** Imported songs can be edited here; recordings have their own sheet music screen. */
+    fun canEdit(song: SongEntity) = !song.bundled && song.format != FORMAT_RECORDING
+
+    /** Where a song's corrections go: its own folder, or for a single file a folder beside it with the same UUID. */
+    private fun correctionsDir(song: SongEntity) =
+        File(song.location).let { if (song.format == FORMAT_OMR) it else File(it.parentFile, it.nameWithoutExtension) }
+
+    /** An imported song with its corrections, ready for editing. */
     suspend fun loadOmr(id: Long): OmrSongData = withContext(Dispatchers.IO) {
         val entity = dao.get(id) ?: throw ImportException("Song not found")
-        if (entity.format != FORMAT_OMR) throw ImportException("Only songs imported from PDF can be corrected")
-        val dir = File(entity.location)
+        if (!canEdit(entity)) throw ImportException("This song can't be edited")
+        val dir = correctionsDir(entity)
+        if (entity.format != FORMAT_OMR) {
+            // MusicXML and MIDI files have no page scans or confidence, just notes.
+            val song = SongImporter.import(File(entity.location).name, File(entity.location).readBytes())
+            return@withContext OmrSongData(entity, dir, OmrLayout(entity.title, "", emptyList(), emptyList(), 0f),
+                song.copy(title = entity.title), CorrectionsJson.read(dir))
+        }
         val layout = OmrLayout.read(dir)
         OmrSongData(entity, dir, layout, readOmrSong(dir, layout).copy(title = entity.title), CorrectionsJson.read(dir))
     }
 
     /** Saves corrections so the song loads fixed from now on, and refreshes the library card. */
     suspend fun saveCorrections(data: OmrSongData, corrections: ScoreCorrections) = withContext(Dispatchers.IO) {
+        data.dir.mkdirs()
         CorrectionsJson.write(data.dir, corrections)
         val fixed = corrections.applyTo(data.recognised)
         val remaining = data.layout.measures.indices.count { data.layout.isLow(it) && it !in corrections.reviewed }
@@ -301,11 +316,15 @@ class SongRepository(
             File(entity.location).readBytes()
         }
         val fileName = entity.location.substringAfterLast('/')
-        SongImporter.import(fileName, bytes).let { if (it.title.isBlank()) it.copy(title = entity.title) else it }
+        val song = SongImporter.import(fileName, bytes).let { if (it.title.isBlank()) it.copy(title = entity.title) else it }
+        if (canEdit(entity)) CorrectionsJson.read(correctionsDir(entity)).applyTo(song) else song
     }
 
     suspend fun delete(entity: SongEntity) = withContext(Dispatchers.IO) {
-        if (!entity.bundled) File(entity.location).let { if (it.isDirectory) it.deleteRecursively() else it.delete() }
+        if (!entity.bundled) {
+            File(entity.location).let { if (it.isDirectory) it.deleteRecursively() else it.delete() }
+            if (canEdit(entity)) correctionsDir(entity).deleteRecursively()
+        }
         dao.delete(entity.id)
     }
 

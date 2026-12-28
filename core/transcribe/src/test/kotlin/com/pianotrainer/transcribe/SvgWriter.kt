@@ -18,6 +18,11 @@ internal object SvgWriter {
                 append("<path d='M${f(m.x1)} ${f(m.y1)}C${f(m.x1 + c)} ${f(y + m.bulge * 1.33f)} ${f(m.x2 - c)} ${f(y + m.bulge * 1.33f)} ${f(m.x2)} ${f(m.y2)}")
                 append("C${f(m.x2 - c)} ${f(y + m.bulge * 1.05f)} ${f(m.x1 + c)} ${f(y + m.bulge * 1.05f)} ${f(m.x1)} ${f(m.y1)}Z'/>")
             }
+            is Mark.Wiggle -> {
+                val p = m.points()
+                append("<path fill='none' stroke='black' stroke-width='${f(Mark.Wiggle.WIDTH)}' d='M${p.joinToString("L") { (x, y) -> "${f(x)} ${f(y)}" }}'/>")
+                if (m.arrow) append("<path d='M${f(m.x - 0.5f)} ${f(m.bottom - 0.2f)}L${f(m.x + 0.5f)} ${f(m.bottom - 0.2f)}L${f(m.x)} ${f(m.bottom + 0.7f)}Z'/>")
+            }
             is Mark.Text -> append(
                 "<text x='${f(m.x)}' y='${f(m.y)}' font-family='serif' font-size='${f(m.size)}' font-weight='${if (m.bold) 700 else 400}' " +
                     "font-style='${if (m.italic) "italic" else "normal"}' text-anchor='${mapOf(Align.LEFT to "start", Align.CENTER to "middle", Align.RIGHT to "end")[m.align]}'>${m.text}</text>",

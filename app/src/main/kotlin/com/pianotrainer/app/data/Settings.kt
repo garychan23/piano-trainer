@@ -6,6 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Where songs are heard while a piano is connected. Without one it's always the phone. */
+enum class SongSound(val label: String) { PHONE("Phone"), PIANO("Piano"), BOTH("Both") }
+
 data class AppSettings(
     /** Extra audio delay on top of what Android reports (e.g. Bluetooth headphones). */
     val outputLatencyAdjustMs: Double = 0.0,
@@ -18,8 +21,8 @@ data class AppSettings(
     val waitMode: Boolean = false,
     /** Practice: one bar of clicks before starting. */
     val countIn: Boolean = true,
-    /** Play the song's notes through the piano, whenever one is connected, instead of the phone. */
-    val soundOnPiano: Boolean = true,
+    /** Whether a connected piano, the phone's speaker or both play the song's notes. */
+    val songSound: SongSound = SongSound.PIANO,
     /** In Play, also sound the hands you play yourself, as a guide. */
     val guideMyPart: Boolean = false,
     /**
@@ -32,6 +35,8 @@ data class AppSettings(
     /** Library order: RECENT, TITLE, ADDED or CUSTOM. */
     val librarySort: String = "RECENT",
 ) {
+    val soundOnPiano: Boolean get() = songSound != SongSound.PHONE
+    val soundOnPhone: Boolean get() = songSound != SongSound.PIANO
     val scoring: ScoringConfig get() = ScoringConfig(perfectMs, goodMs.coerceAtLeast(perfectMs))
 
     companion object { const val FP90X_CHANNEL = 4 }
@@ -51,9 +56,11 @@ class SettingsStore(context: Context) {
         goodMs = prefs.getFloat("goodMs", 100f).toDouble(),
         waitMode = prefs.getBoolean("waitMode", false),
         countIn = prefs.getBoolean("countIn", true),
+        // Up to 0.8 this was a switch between phone and piano, saved as "songOnPiano". And before that
         // "soundOnPiano" was the key while this was off by default; every save wrote it, so its
         // false says nothing about what was wanted.
-        soundOnPiano = prefs.getBoolean("songOnPiano", true),
+        songSound = prefs.getString("songSound", null)?.let { s -> SongSound.entries.firstOrNull { it.name == s } }
+            ?: if (prefs.getBoolean("songOnPiano", true)) SongSound.PIANO else SongSound.PHONE,
         guideMyPart = prefs.getBoolean("guideMyPart", false),
         pianoChannel = prefs.getInt("pianoChannel", AppSettings.FP90X_CHANNEL).coerceIn(1, 16),
         converterAddress = prefs.getString("converterAddress", "") ?: "",
@@ -70,7 +77,7 @@ class SettingsStore(context: Context) {
             .putFloat("goodMs", s.goodMs.toFloat())
             .putBoolean("waitMode", s.waitMode)
             .putBoolean("countIn", s.countIn)
-            .putBoolean("songOnPiano", s.soundOnPiano)
+            .putString("songSound", s.songSound.name)
             .putBoolean("guideMyPart", s.guideMyPart)
             .putInt("pianoChannel", s.pianoChannel)
             .putString("converterAddress", s.converterAddress.trim())

@@ -60,6 +60,21 @@ class ScorePainter(private val music: Typeface, private val space: Float, privat
                 fill.color = Color.BLACK
                 canvas.drawPath(path, fill)
             }
+            is Mark.Wiggle -> {
+                path.rewind()
+                m.points().forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(x * s, (y - offsetY) * s) else path.lineTo(x * s, (y - offsetY) * s) }
+                stroke.strokeWidth = Mark.Wiggle.WIDTH * s
+                canvas.drawPath(path, stroke)
+                if (m.arrow) {
+                    path.rewind()
+                    path.moveTo((m.x - 0.5f) * s, (m.bottom - 0.2f - offsetY) * s)
+                    path.lineTo((m.x + 0.5f) * s, (m.bottom - 0.2f - offsetY) * s)
+                    path.lineTo(m.x * s, (m.bottom + 0.7f - offsetY) * s)
+                    path.close()
+                    fill.color = Color.BLACK
+                    canvas.drawPath(path, fill)
+                }
+            }
             is Mark.Text -> {
                 fill.color = Color.BLACK
                 fill.typeface = Typeface.create(Typeface.SERIF, (if (m.bold) Typeface.BOLD else 0) or (if (m.italic) Typeface.ITALIC else 0))

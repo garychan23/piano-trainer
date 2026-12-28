@@ -9,9 +9,9 @@ import com.pianotrainer.playback.Player
 import java.util.concurrent.locks.LockSupport
 
 /**
- * Plays the song through the FP-90X instead of the phone: a small real-time thread follows
+ * Plays the song through the FP-90X: a small real-time thread follows
  * the song clock and sends each note over MIDI [linkLatencyMs] before it should sound.
- * The phone's synth keeps rendering the metronome but skips the song notes.
+ * The phone's synth keeps rendering the metronome but skips the song notes, unless [phoneToo].
  */
 class PianoOutput(private val player: Player, private val midi: MidiConnectionManager) {
 
@@ -21,6 +21,15 @@ class PianoOutput(private val player: Player, private val midi: MidiConnectionMa
     /** MIDI channel (1..16) the song is sent on. */
     @Volatile var channel: Int = 4
 
+    /** The phone plays the song's notes as well. */
+    var phoneToo: Boolean = false
+        set(on) { field = on; if (isActive) shareWithPhone() }
+
+    private fun shareWithPhone() {
+        player.phonePlaysToo = phoneToo
+        player.setSongMuted(!phoneToo)
+    }
+
     @Volatile private var thread: Thread? = null
     @Volatile private var events: List<TimelineEvent> = emptyList()
     @Volatile private var timeline: Timeline? = null
@@ -29,7 +38,7 @@ class PianoOutput(private val player: Player, private val midi: MidiConnectionMa
 
     fun start() {
         if (thread != null) return
-        player.setSongMuted(true)
+        shareWithPhone()
         player.pianoLinkMs = linkLatencyMs
         midi.silencePiano() // in case an earlier connection dropped in the middle of a note
         thread = Thread(::run, "PianoMidiOut").apply {
@@ -45,6 +54,7 @@ class PianoOutput(private val player: Player, private val midi: MidiConnectionMa
         t.interrupt()
         runCatching { t.join(200) }
         player.setSongMuted(false)
+        player.phonePlaysToo = false
         player.pianoLinkMs = null
     }
 

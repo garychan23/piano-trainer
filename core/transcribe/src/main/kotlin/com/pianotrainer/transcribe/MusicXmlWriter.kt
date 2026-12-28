@@ -1,5 +1,6 @@
 package com.pianotrainer.transcribe
 
+import com.pianotrainer.model.Accent
 import kotlin.math.roundToInt
 
 /** Writes a [Score] as MusicXML 4.0, which this app and MuseScore, Sibelius, Finale and Dorico can open. */
@@ -27,11 +28,15 @@ object MusicXmlWriter {
             val ts = score.timeSignature
             append("<attributes><divisions>$TPQ</divisions><key><fifths>${score.fifths}</fifths></key>")
             append("<time><beats>${ts.numerator}</beats><beat-type>${ts.denominator}</beat-type></time><staves>2</staves>")
-            append("<clef number=\"1\"><sign>G</sign><line>2</line></clef><clef number=\"2\"><sign>F</sign><line>4</line></clef></attributes>\n")
+            append("<clef number=\"1\"><sign>G</sign><line>2</line></clef><clef number=\"2\"><sign>${score.lowerClef.sign}</sign><line>${score.lowerClef.line}</line>")
+            if (score.lowerClef.octaveChange != 0) append("<clef-octave-change>${score.lowerClef.octaveChange}</clef-octave-change>")
+            append("</clef></attributes>\n")
             val (unit, perMinute) = if (ts.isCompound) "<beat-unit>quarter</beat-unit><beat-unit-dot/>" to score.quarterBpm / 1.5
             else "<beat-unit>quarter</beat-unit>" to score.quarterBpm
             append("<direction placement=\"above\"><direction-type><metronome>$unit<per-minute>${perMinute.roundToInt()}</per-minute></metronome></direction-type>")
             append("<staff>1</staff><sound tempo=\"${score.quarterBpm}\"/></direction>\n")
+            // Pitches in MusicXML are as they sound, so "down" is what's done to the written notes.
+            if (score.ottava) append("<direction placement=\"above\"><direction-type><octave-shift type=\"down\" size=\"8\"/></direction-type><staff>1</staff></direction>\n")
         }
         var wroteOne = false
         m.staves.forEachIndexed { staff, lines ->
@@ -41,6 +46,7 @@ object MusicXmlWriter {
                 voice(line, staff + 1, twoVoices = lines.size > 1)
             }
         }
+        if (last && score.ottava) append("<direction><direction-type><octave-shift type=\"stop\" size=\"8\"/></direction-type><staff>1</staff></direction>\n")
         if (last) append("<barline location=\"right\"><bar-style>light-heavy</bar-style></barline>\n")
         append("</measure>\n")
     }
@@ -83,6 +89,15 @@ object MusicXmlWriter {
                     if (n.tieStop) append("<tied type=\"stop\"/>")
                     if (n.tieStart) append("<tied type=\"start\"/>")
                     if (k == 0) append(tuplet(line.events, i))
+                    if (k == 0) when (e.accent) {
+                        Accent.NORMAL -> append("<articulations><accent/></articulations>")
+                        Accent.STRONG -> append("<articulations><strong-accent/></articulations>")
+                        null -> {}
+                    }
+                    e.roll?.let { r ->
+                        // The number joins the signs on the two staves into one roll.
+                        append("<arpeggiate${if (r.acrossHands) " number=\"1\"" else ""}${if (r.down) " direction=\"down\"" else ""}/>")
+                    }
                 }
                 if (notations.isNotEmpty()) append("<notations>$notations</notations>")
                 append("</note>\n")

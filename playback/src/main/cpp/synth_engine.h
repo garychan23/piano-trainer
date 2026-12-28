@@ -66,6 +66,8 @@ public:
     bool loadSoundFont(const std::string& path);
     bool start();
     void stop();
+    /** Plays through the audio device with this Android id, or wherever Android sends sound when 0. */
+    void setOutputDevice(int32_t id);
 
     void setEvents(std::vector<Event>&& events, double songLengthMs);
     void play();
@@ -107,9 +109,14 @@ private:
     void dispatch(const Event& e);
     void allNotesOff();
     bool openStream();
+    void closeStream();
+    void startStream();
 
     tsf* synth_ = nullptr;
+    /** Guards stream_: the device can be changed while a lost stream is being reopened. */
+    std::mutex streamMutex_;
     std::shared_ptr<oboe::AudioStream> stream_;
+    int32_t deviceId_ = 0;
     int sampleRate_ = 48000;
 
     std::mutex eventsMutex_;

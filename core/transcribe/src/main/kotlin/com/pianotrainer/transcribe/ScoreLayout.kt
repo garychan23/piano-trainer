@@ -1,9 +1,12 @@
 package com.pianotrainer.transcribe
 
+import com.pianotrainer.model.Accent
+import com.pianotrainer.model.Hand
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /*
  * Page layout for a [Score]: turns written music into simple marks (font glyphs, lines, beams, ties,
@@ -19,6 +22,21 @@ sealed interface Mark {
     data class Beam(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val thickness: Float) : Mark
     /** A tie from ([x1], [y1]) to ([x2], [y2]) bulging by [bulge] (negative is up). */
     data class Tie(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val bulge: Float) : Mark
+    /** The wavy line of a rolled chord: runs down from [top] to [bottom], centred on [x]. [arrow] points it downwards. */
+    data class Wiggle(val x: Float, val top: Float, val bottom: Float, val arrow: Boolean) : Mark {
+        /** Points along the wave, close enough together to join with straight lines. */
+        fun points(): List<Pair<Float, Float>> {
+            val waves = max(1, Math.round((bottom - top) / WAVE))
+            val steps = waves * 8
+            return (0..steps).map { i -> x + AMPLITUDE * sin(i * Math.PI / 4).toFloat() to top + (bottom - top) * i / steps }
+        }
+
+        companion object {
+            const val WAVE = 1f
+            const val AMPLITUDE = 0.24f
+            const val WIDTH = 0.2f
+        }
+    }
     data class Text(val text: String, val x: Float, val y: Float, val size: Float, val align: Align = Align.LEFT, val bold: Boolean = false, val italic: Boolean = false) : Mark
 }
 
@@ -27,10 +45,36 @@ enum class Align { LEFT, CENTER, RIGHT }
 /** Where a note head is, for taps. */
 data class NoteSpot(val sourceId: Int, val pitch: Int, val x: Float, val y: Float)
 
-/** Where a bar is, for following playback. */
-data class MeasureSpot(val index: Int, val x: Float, val width: Float)
+/** Where a bar is, for following playback, and where each moment in it is, as ticks from its start and x. */
+data class MeasureSpot(val index: Int, val x: Float, val width: Float, val columns: List<Pair<Int, Float>> = emptyList(), val ticks: Int = 0)
 
-class LaidSystem(val top: Float, val height: Float, val marks: List<Mark>, val notes: List<NoteSpot>, val measures: List<MeasureSpot>)
+/** A place on a staff: a moment in a bar and a line or space ([diatonic] as in [Spelling.diatonic]). */
+data class StaffPlace(val measure: Int, val tick: Int, val hand: Hand, val diatonic: Int)
+
+class LaidSystem(
+    val top: Float, val height: Float, val marks: List<Mark>, val notes: List<NoteSpot>, val measures: List<MeasureSpot>,
+    /** The top lines of the two staves. */
+    private val staffTops: List<Float> = emptyList(),
+    private val clefs: List<Clef> = emptyList(),
+) {
+    /** The place under a tap, to the nearest [grid] ticks, or null outside the bars. */
+    fun placeAt(x: Float, y: Float, grid: Int): StaffPlace? {
+        val m = measures.firstOrNull { x >= it.x && x < it.x + it.width } ?: return null
+        val staff = staffTops.indices.minByOrNull { abs(y - (staffTops[it] + 2)) } ?: return null
+        val diatonic = clefs[staff].bottomLine + Math.round((staffTops[staff] + 4 - y) * 2)
+        val middle = x - 0.6f // taps aim at the middle of a note head, columns are its left edge
+        val near = m.columns.minByOrNull { abs(it.second - middle) }
+        val tick = if (near != null && abs(near.second - middle) < 1.1f) near.first else {
+            val points = (listOf(0 to m.x + 1f) + m.columns + (m.ticks to m.x + m.width)).distinctBy { it.first }
+            val after = points.indexOfFirst { it.second > middle }.let { if (it < 0) points.lastIndex else it.coerceAtLeast(1) }
+            val (t0, x0) = points[after - 1]
+            val (t1, x1) = points[after]
+            val exact = t0 + (t1 - t0) * ((middle - x0) / (x1 - x0).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+            Math.round(exact / grid) * grid
+        }
+        return StaffPlace(m.index, tick.coerceIn(0, max(0, m.ticks - grid)), Hand.entries[staff], diatonic)
+    }
+}
 
 /** [systems] stack down the page from y = 0; [header] holds the title above the first one. */
 class LaidScore(val width: Float, val height: Float, val header: List<Mark>, val systems: List<LaidSystem>)
@@ -79,7 +123,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
             for (lines in m.staves) for (line in lines) for (e in line.events) {
                 if (e.hidden || e.measureRest) continue
                 val c = ticks.binarySearch(e.tick)
-                left[c] = max(left[c], accidentalWidth(lines, e.tick) + e.graces.sumOf { GRACE_ADVANCE + if (it.showAccidental) 0.8 else 0.0 }.toFloat())
+                left[c] = max(left[c], accidentalWidth(lines, e.tick) + (if (e.roll != null) ROLL_ADVANCE else 0f) + e.graces.sumOf { GRACE_ADVANCE + if (it.showAccidental) 0.8 else 0.0 }.toFloat())
                 var r = if (e.value.type == NoteType.WHOLE) 1.7f else HEAD
                 if (e.value.dotted) r += 0.8f
                 if (lines.size > 1) r += 0.6f
@@ -139,12 +183,12 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
         }
     }
 
-    private fun leadWidth(first: Boolean): Float = 3.6f + abs(fifths) * 1f + (if (fifths != 0) 0.6f else 0f) + if (first) 2.6f else 0f
+    private fun leadWidth(first: Boolean): Float = 3.6f + abs(fifths) * 1f + (if (fifths != 0) 0.6f else 0f) + if (first) (if (ts.numerator > 9) 4f else 2.6f) else 0f
 
     // ------------------------------------------------------------------ drawing one system
 
     private fun drawSystem(boxes: List<MeasureBox>, firstIndex: Int, top: Float, lead: Float, room: Float, natural: Float, isLast: Boolean): LaidSystem {
-        val staffs = listOf(StaffPen(TREBLE_BOTTOM), StaffPen(BASS_BOTTOM))
+        val staffs = score.clefs.map { StaffPen(it.bottomLine) }
         val x0 = margin + BRACE
         // Fill the line, except that a short last line keeps its natural spacing.
         val target = if (isLast && natural < room * 0.72f) natural else room
@@ -170,7 +214,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
         // Ties that continue on the next line.
         open.forEachIndexed { s, map -> map.values.forEach { staffs[s].tie(it.x, it.y, endX - 0.2f, it.y, it.up) } }
 
-        val above = max(1.5f, -staffs[0].minY) + if (firstIndex == 0) 3.2f else 1.6f
+        val above = max(1.5f, -staffs[0].minY) + (if (firstIndex == 0) 3.2f else 1.6f) + if (score.ottava) OTTAVA_ROOM else 0f
         val gap = max(5.5f, (staffs[0].maxY - 4f).coerceAtLeast(0f) + (-staffs[1].minY).coerceAtLeast(0f) + 1.6f)
         val y1 = top + above
         val y2 = y1 + 4f + gap
@@ -189,9 +233,14 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
                 marks += Mark.Line(barXs[k], y1, barXs[k], y2 + 4, BAR_LINE)
             }
         }
-        listOf(y1 to true, y2 to false).forEach { (sy, treble) ->
+        listOf(y1, y2).zip(score.clefs).forEach { (sy, clef) ->
+            val treble = clef != Clef.BASS
             var x = x0 + 0.6f
-            marks += if (treble) Mark.Glyph(Smufl.G_CLEF, x, sy + 3) else Mark.Glyph(Smufl.F_CLEF, x, sy + 1)
+            marks += when (clef) {
+                Clef.BASS -> Mark.Glyph(Smufl.F_CLEF, x, sy + 1)
+                Clef.TREBLE, Clef.TREBLE_8VA -> Mark.Glyph(Smufl.G_CLEF, x, sy + 3)
+                Clef.TREBLE_8VB -> Mark.Glyph(Smufl.G_CLEF_8VB, x, sy + 3)
+            }
             x += 3f
             val positions = if (fifths > 0) SHARP_POSITIONS else FLAT_POSITIONS
             for (j in 0 until abs(fifths)) {
@@ -200,12 +249,16 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
             }
             if (fifths != 0) x += 0.6f
             if (firstIndex == 0) {
-                marks += Mark.Glyph(Smufl.TIME_0 + ts.numerator, x, sy + 1)
-                marks += Mark.Glyph(Smufl.TIME_0 + ts.denominator, x, sy + 3)
+                val top = "${ts.numerator}"
+                val bottom = "${ts.denominator}"
+                val wide = max(top.length, bottom.length)
+                for ((digits, dy) in listOf(top to 1f, bottom to 3f)) digits.forEachIndexed { i, d ->
+                    marks += Mark.Glyph(Smufl.TIME_0 + (d - '0'), x + (wide - digits.length) * 0.75f + i * 1.45f, sy + dy)
+                }
             }
         }
         if (firstIndex == 0) {
-            val ty = y1 + min(-1.8f, staffs[0].minY - 0.8f)
+            val ty = y1 + min(-1.8f, staffs[0].minY - 0.8f) - if (score.ottava) OTTAVA_ROOM else 0f
             marks += Mark.Glyph(Smufl.MET_QUARTER, x0 + 0.6f, ty, 0.75f)
             val dot = ts.isCompound
             if (dot) marks += Mark.Glyph(Smufl.DOT, x0 + 1.9f, ty, 0.8f)
@@ -214,14 +267,40 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
         } else {
             marks += Mark.Text("${boxes[0].m.number}", x0, y1 - 1f, 1.4f, italic = true)
         }
+        if (score.ottava) marks += ottavaLine(barXs[0] + 0.5f, endX - 0.6f, y1 + min(-1.2f, staffs[0].minY - 0.6f), isLast)
         marks += staffs[0].marksAt(y1)
         marks += staffs[1].marksAt(y2)
+        val rolls = staffs.map { it.rolls }
+        for ((s, sy) in listOf(y1, y2).withIndex()) for (r in rolls[s]) {
+            // A roll through both hands is one long sign, drawn once.
+            val other = if (r.across) rolls[1 - s].firstOrNull { it.across && it.tick == r.tick } else null
+            when {
+                other == null -> marks += Mark.Wiggle(r.x, sy + r.top, sy + r.bottom, r.down)
+                s == 0 -> marks += Mark.Wiggle(min(r.x, other.x), y1 + r.top, y2 + other.bottom, r.down)
+            }
+        }
         return LaidSystem(
             top, bottom - top, marks,
             staffs[0].spots.map { it.copy(y = it.y + y1) } + staffs[1].spots.map { it.copy(y = it.y + y2) },
-            boxes.indices.map { MeasureSpot(firstIndex + it, barXs[it], widths[it]) },
+            boxes.indices.map { k ->
+                val xs = boxes[k].xs(widths[k])
+                MeasureSpot(firstIndex + k, barXs[k], widths[k], boxes[k].ticks.mapIndexed { c, t -> t to barXs[k] + xs[c] }, boxes[k].m.ticks)
+            },
+            listOf(y1, y2), score.clefs,
         )
     }
+
+    /** "8va" and a dashed line over the whole system, closed with a hook where the music ends. */
+    private fun ottavaLine(from: Float, to: Float, y: Float, close: Boolean): List<Mark> = buildList {
+        add(Mark.Glyph(Smufl.OTTAVA_ALTA, from, y))
+        val top = y - 1.1f
+        var x = from + 3.5f
+        while (x < to) { add(Mark.Line(x, top, min(x + 0.8f, to), top, STAFF_LINE)); x += 1.4f }
+        if (close) add(Mark.Line(to, top, to, y, STAFF_LINE))
+    }
+
+    /** A roll sign on one staff; [tick] counts from the start of the piece. */
+    private class RollMark(val tick: Int, val x: Float, val top: Float, val bottom: Float, val down: Boolean, val across: Boolean)
 
     private class OpenTie(val x: Float, val y: Float, val up: Boolean)
 
@@ -231,6 +310,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
     private inner class StaffPen(private val bottomLine: Int) {
         private val marks = mutableListOf<Mark>()
         val spots = mutableListOf<NoteSpot>()
+        val rolls = mutableListOf<RollMark>()
         var minY = 0f
             private set
         var maxY = 4f
@@ -246,6 +326,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
                 is Mark.Beam -> it.copy(y1 = it.y1 + top, y2 = it.y2 + top)
                 is Mark.Tie -> it.copy(y1 = it.y1 + top, y2 = it.y2 + top)
                 is Mark.Text -> it.copy(y = it.y + top)
+                is Mark.Wiggle -> it.copy(top = it.top + top, bottom = it.bottom + top)
             }
         }
 
@@ -273,7 +354,29 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
                 }
                 beamsAndFlags(line.events, drawn)
                 tuplets(line.events, drawn)
+                line.events.forEachIndexed { i, e -> drawn[i]?.let { d -> e.accent?.let { a -> accent(a, d, lines.size > 1, line.voice, e) } } }
             }
+            // One sign for everything the hand rolls, also when it is written as two voices.
+            lines.flatMap { it.events }.filter { it.roll != null && it.notes.isNotEmpty() }.groupBy { it.tick }.forEach { (tick, together) ->
+                val ys = together.flatMap { it.notes }.map(::yOf)
+                val r = together[0].roll!!
+                val left = colX(tick) - accidentalWidth(lines, tick) - (if (together.any { hasSecond(it.notes) }) HEAD else 0f) - 0.75f
+                rolls += RollMark(box.m.start + tick, left, ys.min() - 0.6f, ys.max() + 0.6f, r.down, r.acrossHands)
+            }
+        }
+
+        /** The sign goes by the note heads, away from the stem and outside the staff. */
+        private fun accent(a: Accent, d: Drawn, twoVoices: Boolean, voice: Int, e: ScoreEvent) {
+            val above = if (twoVoices) voice == 1 else !d.up || e.value.type == NoteType.WHOLE
+            // In two voices the sign is on the stem's side, past its end.
+            val edge = if (above) min(if (d.up) d.tip else d.top - 0.5f, 0f) else max(if (d.up) d.bottom + 0.5f else d.tip, 4f)
+            val y = if (above) edge - 0.5f else edge + 0.5f
+            val code = when (a) {
+                Accent.NORMAL -> if (above) Smufl.ACCENT_ABOVE else Smufl.ACCENT_BELOW
+                Accent.STRONG -> if (above) Smufl.MARCATO_ABOVE else Smufl.MARCATO_BELOW
+            }
+            marks += Mark.Glyph(code, d.x + if (a == Accent.NORMAL) -0.09f else 0.12f, y)
+            reach(if (above) y - 1.2f else y + 1.2f)
         }
 
         private fun colX2(box: MeasureBox, tick: Int, colX: (Int) -> Float): Float = if (box.ticks.binarySearch(tick) >= 0) colX(tick) else 0f
@@ -483,8 +586,9 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
         private const val LEDGER_LINE = 0.16f
         private const val STEM_LINE = 0.12f
         private const val BAR_LINE = 0.16f
-        private const val TREBLE_BOTTOM = 4 * 7 + 2 // E4
-        private const val BASS_BOTTOM = 2 * 7 + 4   // G2
+        /** Room for the wavy line of a rolled chord. */
+        private const val ROLL_ADVANCE = 1.3f
+        private const val OTTAVA_ROOM = 2.2f
         // Treble-staff heights of the key signature's signs; the bass staff's are one space lower.
         private val SHARP_POSITIONS = floatArrayOf(0f, 1.5f, -0.5f, 1f, 2.5f, 0.5f, 2f)
         private val FLAT_POSITIONS = floatArrayOf(2f, 0.5f, 2.5f, 1f, 3f, 1.5f, 3.5f)
@@ -517,7 +621,13 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
 object Smufl {
     const val BRACE = 0xE000
     const val G_CLEF = 0xE050
+    const val G_CLEF_8VB = 0xE052
+    const val OTTAVA_ALTA = 0xE511
     const val F_CLEF = 0xE062
+    const val ACCENT_ABOVE = 0xE4A0
+    const val ACCENT_BELOW = 0xE4A1
+    const val MARCATO_ABOVE = 0xE4AC
+    const val MARCATO_BELOW = 0xE4AD
     const val TIME_0 = 0xE080
     const val HEAD_WHOLE = 0xE0A2
     const val HEAD_HALF = 0xE0A3

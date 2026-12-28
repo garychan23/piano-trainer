@@ -137,12 +137,17 @@ fun FallingNotesView(
                     else -> base
                 }
                 drawRoundRect(color, Offset(x + 2f, top), Size(kw - 4f, (bottom - top).coerceAtLeast(6f)), radius)
+                if (n.accent != null) {
+                    // Accented notes arrive with a bright edge.
+                    val edge = 5f.coerceAtMost(bottom - top)
+                    drawRoundRect(Color.White, Offset(x + 2f, bottom - edge), Size(kw - 4f, edge), CornerRadius(3f, 3f))
+                }
                 val (full, short) = noteNames.getOrPut(n.pitch) {
                     val name = Pitch.name(n.pitch)
                     textMeasurer.measure(name, noteNameStyle) to textMeasurer.measure(name.trimEnd { it.isDigit() || it == '-' }, noteNameStyle)
                 }
                 val label = if (full.size.width <= kw - 4f) full else short
-                val labelTop = bottom - label.size.height - 3f
+                val labelTop = bottom - label.size.height - if (n.accent != null) 7f else 3f
                 if (label.size.width <= kw && labelTop >= top && labelTop >= 0f && bottom - top >= label.size.height + 4f) {
                     drawText(label, topLeft = Offset(x + (kw - label.size.width) / 2f, labelTop))
                 }

@@ -8,15 +8,29 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pianotrainer.app.PianoApplication
 import com.pianotrainer.app.data.RecordingData
+import com.pianotrainer.app.data.SongSound
 import com.pianotrainer.game.Timeline
+import com.pianotrainer.model.Accent
+import com.pianotrainer.model.Pitch
 import com.pianotrainer.model.Song
 import com.pianotrainer.playback.Player
+import com.pianotrainer.transcribe.AccentChoice
+import com.pianotrainer.transcribe.KeyFinder
 import com.pianotrainer.transcribe.MusicXmlWriter
+import com.pianotrainer.transcribe.NoteEdit
+import com.pianotrainer.transcribe.RollChoice
 import com.pianotrainer.transcribe.Score
+import com.pianotrainer.transcribe.StaffPlace
+import com.pianotrainer.transcribe.TPQ
 import com.pianotrainer.transcribe.TranscribeOptions
 import com.pianotrainer.transcribe.Transcriber
+import com.pianotrainer.transcribe.add
+import com.pianotrainer.transcribe.beatTicks
+import com.pianotrainer.transcribe.corrected
+import com.pianotrainer.transcribe.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,6 +111,74 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
         apply(next)
     }
 
+    // ------------------------------------------------------------------ single notes
+
+    /** Changes a note, and lets it be heard when its pitch changes. */
+    fun editNote(id: Int, change: (NoteEdit) -> NoteEdit) {
+        val before = _options.value.edits[id]?.pitch
+        change { it.edit(id, change) }
+        _options.value.edits[id]?.pitch?.takeIf { it != before }?.let(::preview)
+    }
+
+    /** Moves a note by a whole beat or one step of the grid; [direction] is -1 or 1. */
+    fun moveNote(id: Int, direction: Int, wholeBeat: Boolean = false) {
+        val s = _score.value ?: return
+        val place = s.places[id] ?: return
+        val step = direction * if (wholeBeat) s.timeSignature.beatTicks else if (s.eventOf(id)?.value?.triplet == true) TPQ / 3 else TPQ / 4
+        if (place.tick + step >= 0) editNote(id) { it.copy(shift = it.shift + step) }
+    }
+
+    /** The notes one hand strikes together with [id], or both hands when a roll runs through them. */
+    private fun chordOf(id: Int): List<Int> {
+        val s = _score.value ?: return emptyList()
+        val at = s.places[id] ?: return emptyList()
+        val across = s.eventOf(id)?.roll?.acrossHands == true
+        return s.places.filter { (_, p) -> p.tick == at.tick && p.ticks > 0 && (across || p.hand == at.hand) }.keys.toList()
+    }
+
+    /** No accent, then >, then ^, and round again. */
+    fun nextAccent(id: Int) {
+        val next = when (_score.value?.eventOf(id)?.accent) { null -> AccentChoice.NORMAL; Accent.NORMAL -> AccentChoice.STRONG; Accent.STRONG -> AccentChoice.NONE }
+        change { it.edit(chordOf(id)) { e -> e.copy(accent = next) } }
+    }
+
+    /** Struck together, then rolled up, then rolled down, and round again. */
+    fun nextRoll(id: Int) {
+        val next = when (_score.value?.eventOf(id)?.roll?.down) { null -> RollChoice.UP; false -> RollChoice.DOWN; true -> RollChoice.NONE }
+        change { it.edit(chordOf(id)) { e -> e.copy(roll = next) } }
+    }
+
+    fun canRoll(id: Int) = chordOf(id).size > 1
+
+    /** Puts a new note on the staff and returns its id. */
+    fun addNote(place: StaffPlace, ticks: Int): Int? {
+        val d = data ?: return null
+        val s = _score.value ?: return null
+        val step = place.diatonic.mod(7)
+        val pitch = Pitch.fromStep("CDEFGAB"[step], KeyFinder.signatureAlter(step, s.fifths), place.diatonic.floorDiv(7))
+        if (pitch !in Pitch.A0..Pitch.C8) return null
+        val tick = (s.measures.getOrNull(place.measure) ?: return null).start + place.tick
+        val (next, id) = _options.value.add(d.take, s, tick, ticks, pitch, place.hand) ?: return null
+        change { next }
+        preview(pitch)
+        return id
+    }
+
+    fun preview(pitch: Int) {
+        val p = player ?: return
+        viewModelScope.launch {
+            p.previewNoteOn(pitch)
+            delay(450)
+            p.previewNoteOff(pitch)
+        }
+    }
+
+    // ------------------------------------------------------------------ sound
+
+    val settings = pianoApp.settings.settings
+    val canSendToPiano = pianoApp.midi.canSendToPiano
+    fun playOn(sound: SongSound) = pianoApp.settings.update { it.copy(songSound = sound) }
+
     fun undo() {
         val before = history.removeLastOrNull() ?: return
         _canUndo.value = history.isNotEmpty()
@@ -138,10 +220,9 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
         if (_playing.value == which) { stop(); return }
         val p = player ?: return
         val d = data ?: return
-        val removed = _options.value.removed
         val song = when (which) {
             Playing.WRITTEN -> written
-            Playing.ORIGINAL -> d.take.copy(notes = d.take.notes.filter { it.id !in removed }).asPlayed(title)
+            Playing.ORIGINAL -> d.take.corrected(_options.value, _score.value?.playedBpm ?: return).asPlayed(title)
             Playing.NONE -> null
         } ?: return
         if (_playing.value == Playing.NONE) playerSpeed = p.state.value.speed

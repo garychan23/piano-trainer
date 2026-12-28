@@ -57,6 +57,7 @@ JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeClock(JN
     env->SetDoubleArrayRegion(out, 0, 4, v);
 }
 
+JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeSetOutputDevice(JNIEnv*, jobject, jlong h, jint id) { engine(h)->setOutputDevice(id); }
 JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeSetWaitGate(JNIEnv*, jobject, jlong h, jdouble ms) { engine(h)->setWaitGate(ms); }
 JNIEXPORT void JNICALL Java_com_pianotrainer_playback_NativeSynth_nativeSetSongMuted(JNIEnv*, jobject, jlong h, jboolean m) { engine(h)->setSongMuted(m); }
 

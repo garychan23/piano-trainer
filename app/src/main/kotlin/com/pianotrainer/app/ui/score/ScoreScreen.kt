@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +31,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
@@ -62,6 +72,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,16 +90,31 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pianotrainer.app.ui.components.SongSoundPicker
+import com.pianotrainer.app.ui.components.TempoDialog
+import com.pianotrainer.app.ui.editor.ArrowBtn
+import com.pianotrainer.app.ui.editor.LengthRow
+import com.pianotrainer.app.ui.editor.NoteNameField
+import com.pianotrainer.app.ui.editor.accentLabel
+import com.pianotrainer.app.ui.editor.noteName
+import com.pianotrainer.app.ui.editor.rollLabel
 import com.pianotrainer.app.ui.record.TIME_SIGNATURES
+import com.pianotrainer.app.ui.theme.PianoColors
 import com.pianotrainer.model.Hand
 import com.pianotrainer.model.Pitch
+import com.pianotrainer.transcribe.Clef
 import com.pianotrainer.transcribe.LaidScore
+import com.pianotrainer.transcribe.LaidSystem
+import com.pianotrainer.transcribe.NotePlace
 import com.pianotrainer.transcribe.NoteSpot
 import com.pianotrainer.transcribe.NoteType
 import com.pianotrainer.transcribe.Score
 import com.pianotrainer.transcribe.ScoreLayout
+import com.pianotrainer.transcribe.TPQ
 import com.pianotrainer.transcribe.TranscribeOptions
+import com.pianotrainer.transcribe.beatTicks
 import com.pianotrainer.transcribe.isCompound
+import com.pianotrainer.transcribe.withBeatScaled
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -115,6 +141,11 @@ fun ScoreScreen(songId: Long, onBack: () -> Unit, onPractice: () -> Unit, vm: Sc
     var renaming by remember { mutableStateOf(false) }
     var shareMenu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Int?>(null) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    /** Length of the next added note, in quarter-note beats. */
+    var newLength by rememberSaveable { mutableStateOf(1.0) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val canSendToPiano by vm.canSendToPiano.collectAsStateWithLifecycle()
     // Staff space in dp: how big the notes are.
     var space by rememberSaveable { mutableFloatStateOf(6f) }
 
@@ -132,7 +163,7 @@ fun ScoreScreen(songId: Long, onBack: () -> Unit, onPractice: () -> Unit, vm: Sc
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
-                    IconButton(onClick = { vm.undo(); selected = null }, enabled = canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
+                    IconButton(onClick = vm::undo, enabled = canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
                     Box {
                         IconButton(onClick = { shareMenu = true }, enabled = score != null) { Icon(Icons.Default.Share, "Share") }
                         DropdownMenu(shareMenu, { shareMenu = false }) {
@@ -150,21 +181,25 @@ fun ScoreScreen(songId: Long, onBack: () -> Unit, onPractice: () -> Unit, vm: Sc
             if (s != null) Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 3.dp) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val id = selected
-                    val note = remember(s, id) { id?.let { s.noteOf(it) } }
-                    if (id != null && note != null) NotePanel(
-                        name = Pitch.name(note.first), hand = note.second,
-                        onOtherHand = { vm.change { it.copy(hands = it.hands + (id to if (note.second == Hand.RIGHT) Hand.LEFT else Hand.RIGHT)) } },
-                        onDelete = { selected = null; vm.change { it.copy(removed = it.removed + id) } },
-                        onClose = { selected = null },
-                    ) else if (adjusting) AdjustPanel(s, options, vm.hasClick, vm::change)
+                    val place = id?.let { s.places[it] }
+                    if (adding) AddPanel(newLength, { newLength = it }, id, place, s.fifths < 0, vm)
+                    else if (id != null && place != null) NotePanel(id, place, s, vm, onDeleted = { selected = null }, onClose = { selected = null })
+                    else if (adjusting) AdjustPanel(s, options, vm.hasClick, vm::change)
+                    if (canSendToPiano) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Play on", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SongSoundPicker(settings.songSound, vm::playOn)
+                    }
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         PlayButton("Play", playing == Playing.WRITTEN) { vm.play(Playing.WRITTEN) }
                         PlayButton("As played", playing == Playing.ORIGINAL) { vm.play(Playing.ORIGINAL) }
-                        FilterChip(adjusting, { adjusting = !adjusting; selected = null }, { Text("Adjust") }, leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) })
                         Button(onClick = { vm.stop(); onPractice() }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Practice") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(adding, { adding = !adding; adjusting = false; selected = null }, { Text("Add notes") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
+                        FilterChip(adjusting, { adjusting = !adjusting; adding = false; selected = null }, { Text("Adjust") }, leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) })
                     }
                 }
             }
@@ -176,7 +211,16 @@ fun ScoreScreen(songId: Long, onBack: () -> Unit, onPractice: () -> Unit, vm: Sc
                 error != null -> Text(error.orEmpty(), Modifier.align(Alignment.Center).padding(24.dp), color = Color.Black)
                 s == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 else -> {
-                    Sheet(s, space, selected, vm::currentBar, playing) { selected = it }
+                    Sheet(s, space, selected, vm::currentBar, playing) { sys, x, y ->
+                        if (adding) {
+                            val ticks = (newLength * TPQ).roundToInt()
+                            // Short notes can go on any sixteenth, longer ones on eighths.
+                            sys.placeAt(x, y, if (ticks % 12 == 0) 12 else 6)?.let { p -> vm.addNote(p, ticks)?.let { selected = it } }
+                        } else {
+                            selected = nearest(sys.notes, x, y)?.sourceId
+                            selected?.let { id -> s.places[id]?.let { vm.preview(it.pitch) } }
+                        }
+                    }
                     Row(Modifier.align(Alignment.TopEnd)) {
                         IconButton(onClick = { space = (space - 0.75f).coerceAtLeast(3.75f) }) { Icon(Icons.Default.Remove, "Smaller notes", tint = Color.Gray) }
                         IconButton(onClick = { space = (space + 0.75f).coerceAtMost(10.5f) }) { Icon(Icons.Default.Add, "Bigger notes", tint = Color.Gray) }
@@ -198,14 +242,6 @@ fun ScoreScreen(songId: Long, onBack: () -> Unit, onPractice: () -> Unit, vm: Sc
     }
 }
 
-/** Pitch and staff of the note that came from recorded note [id], if it's on the page. */
-private fun Score.noteOf(id: Int): Pair<Int, Hand>? {
-    for (m in measures) m.staves.forEachIndexed { staff, lines ->
-        for (l in lines) for (e in l.events) for (n in e.notes + e.graces) if (n.sourceId == id) return n.pitch to Hand.entries[staff]
-    }
-    return null
-}
-
 @Composable
 private fun PlayButton(label: String, on: Boolean, onClick: () -> Unit) {
     OutlinedButton(onClick = onClick, contentPadding = PaddingValues(start = 8.dp, end = 12.dp)) {
@@ -218,10 +254,11 @@ private fun PlayButton(label: String, on: Boolean, onClick: () -> Unit) {
 // ---------------------------------------------------------------------- the page
 
 @Composable
-private fun Sheet(score: Score, spaceDp: Float, selected: Int?, currentBar: () -> Int?, playing: Playing, onSelect: (Int?) -> Unit) {
+private fun Sheet(score: Score, spaceDp: Float, selected: Int?, currentBar: () -> Int?, playing: Playing, onTap: (LaidSystem, Float, Float) -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val px = with(density) { spaceDp.dp.toPx() }
+    val tap by rememberUpdatedState(onTap)
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val widthPx = constraints.maxWidth
         var laid by remember { mutableStateOf<LaidScore?>(null) }
@@ -259,7 +296,7 @@ private fun Sheet(score: Score, spaceDp: Float, selected: Int?, currentBar: () -
                 val height = with(density) { ((bottom - top) * scale).toDp() }
                 Canvas(
                     Modifier.fillMaxWidth().height(height).pointerInput(page, i) {
-                        detectTapGestures { p -> onSelect(nearest(sys.notes, p.x / scale, p.y / scale + top)?.sourceId) }
+                        detectTapGestures { p -> tap(sys, p.x / scale, p.y / scale + top) }
                     },
                 ) {
                     sys.measures.firstOrNull { it.index == bar }?.let { m ->
@@ -283,24 +320,107 @@ private fun nearest(notes: List<NoteSpot>, x: Float, y: Float): NoteSpot? {
 
 // ---------------------------------------------------------------------- panels
 
+/** Everything that can be changed about the selected note. */
 @Composable
-private fun NotePanel(name: String, hand: Hand, onOtherHand: () -> Unit, onDelete: () -> Unit, onClose: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.widthIn(min = 44.dp), style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = onOtherHand) { Text(if (hand == Hand.RIGHT) "Move to left hand" else "Move to right hand") }
-        TextButton(onClick = onDelete) { Text("Delete") }
-        Spacer(Modifier.weight(1f))
-        TextButton(onClick = onClose) { Text("Done") }
+private fun NotePanel(id: Int, place: NotePlace, score: Score, vm: ScoreViewModel, onDeleted: () -> Unit, onClose: () -> Unit) {
+    val flats = score.fifths < 0
+    val event = remember(score, id) { score.eventOf(id) }
+    fun pitch(p: Int) { if (p in Pitch.A0..Pitch.C8) vm.editNote(id) { it.copy(pitch = p) } }
+    Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        PanelRow {
+            Column(Modifier.width(52.dp)) {
+                Text(noteName(place.pitch, flats), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text("beat ${beatOf(score, place.tick)}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            }
+            ArrowBtn(Icons.Default.KeyboardDoubleArrowLeft, "A beat earlier") { vm.moveNote(id, -1, wholeBeat = true) }
+            ArrowBtn(Icons.Default.KeyboardArrowLeft, "Slightly earlier") { vm.moveNote(id, -1) }
+            ArrowBtn(Icons.Default.KeyboardArrowRight, "Slightly later") { vm.moveNote(id, 1) }
+            ArrowBtn(Icons.Default.KeyboardDoubleArrowRight, "A beat later") { vm.moveNote(id, 1, wholeBeat = true) }
+            ArrowBtn(Icons.Default.ArrowUpward, "Up a semitone") { pitch(place.pitch + 1) }
+            ArrowBtn(Icons.Default.ArrowDownward, "Down a semitone") { pitch(place.pitch - 1) }
+            IconButton(onClick = { onDeleted(); vm.change { it.copy(removed = it.removed + id) } }, Modifier.size(40.dp)) {
+                Icon(Icons.Default.Delete, "Remove note", tint = PianoColors.Miss)
+            }
+        }
+        // Small crushed notes have no length of their own.
+        if (place.ticks > 0) PanelRow {
+            LengthRow(place.ticks.toDouble() / TPQ) { beats -> vm.editNote(id) { it.copy(ticks = (beats * TPQ).roundToInt()) } }
+        }
+        PanelRow {
+            TextButton(onClick = {
+                val other = if (place.hand == Hand.RIGHT) Hand.LEFT else Hand.RIGHT
+                vm.change { it.copy(hands = it.hands + (id to other)) }
+            }) { Text(if (place.hand == Hand.RIGHT) "To left hand" else "To right hand") }
+            if (event != null) {
+                FilterChip(event.accent != null, { vm.nextAccent(id) }, { Text(accentLabel(event.accent)) })
+                if (vm.canRoll(id)) FilterChip(event.roll != null, { vm.nextRoll(id) }, { Text(rollLabel(event.roll)) })
+            }
+            TextButton(onClick = onClose) { Text("Done") }
+            ArrowBtn(Icons.Default.KeyboardDoubleArrowUp, "Up an octave") { pitch(place.pitch + 12) }
+            ArrowBtn(Icons.Default.KeyboardDoubleArrowDown, "Down an octave") { pitch(place.pitch - 12) }
+            NoteNameField("F#4", "Set", flats, ::pitch)
+        }
+    }
+}
+
+/** The beat of its bar that [tick] falls on, counted from 1. */
+private fun beatOf(score: Score, tick: Int): String {
+    val start = score.measures.lastOrNull { it.start <= tick }?.start ?: 0
+    return "%.2f".format((tick - start).toDouble() / score.timeSignature.beatTicks + 1).trimEnd('0').trimEnd('.', ',')
+}
+
+/** Shown while taps on the staff add notes. The last one can be put right straight away. */
+@Composable
+private fun AddPanel(length: Double, onLength: (Double) -> Unit, last: Int?, place: NotePlace?, flats: Boolean, vm: ScoreViewModel) {
+    Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        PanelRow {
+            if (last != null && place != null) {
+                Text("Added ${noteName(place.pitch, flats)}", Modifier.width(92.dp), style = MaterialTheme.typography.titleSmall)
+                ArrowBtn(Icons.Default.ArrowUpward, "Up a semitone") { if (place.pitch < Pitch.C8) vm.editNote(last) { it.copy(pitch = place.pitch + 1) } }
+                ArrowBtn(Icons.Default.ArrowDownward, "Down a semitone") { if (place.pitch > Pitch.A0) vm.editNote(last) { it.copy(pitch = place.pitch - 1) } }
+                ArrowBtn(Icons.Default.KeyboardArrowLeft, "Earlier") { vm.moveNote(last, -1) }
+                ArrowBtn(Icons.Default.KeyboardArrowRight, "Later") { vm.moveNote(last, 1) }
+            } else Text("Pick a length, then tap the staff where the note goes.", Modifier.height(40.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+        PanelRow { LengthRow(length, onLength) }
     }
 }
 
 @Composable
+private fun PanelRow(content: @Composable RowScope.() -> Unit) = Row(
+    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp), content = content,
+)
+
+@Composable
 private fun AdjustPanel(score: Score, o: TranscribeOptions, hasClick: Boolean, change: ((TranscribeOptions) -> TranscribeOptions) -> Unit) {
     Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()).padding(bottom = 6.dp)) {
-        if (!hasClick) Setting("Tempo") {
-            Text("${(if (score.timeSignature.isCompound) score.quarterBpm / 1.5 else score.quarterBpm).roundToInt()}", Modifier.widthIn(min = 36.dp))
-            Chip("Half", false) { change { it.copy(quarterBpm = (score.quarterBpm / 2).coerceAtLeast(20.0)) } }
-            Chip("Double", false) { change { it.copy(quarterBpm = (score.quarterBpm * 2).coerceAtMost(400.0)) } }
+        val beat = if (score.timeSignature.isCompound) 1.5 else 1.0 // quarter notes in what's counted as a beat
+        var typing by remember { mutableStateOf(false) }
+        Setting("Tempo") {
+            OutlinedButton(onClick = { typing = true }, contentPadding = PaddingValues(horizontal = 14.dp)) {
+                Text("${if (beat > 1) "♩." else "♩"} = ${(score.quarterBpm / beat).roundToInt()}")
+            }
+            if (o.markedBpm != null) Chip("As played (${(score.playedBpm / beat).roundToInt()})", false) { change { it.copy(markedBpm = null) } }
+            if (!hasClick) {
+                Chip("Half", false) { change { it.withBeatScaled(0.5, score.playedBpm) } }
+                Chip("Double", false) { change { it.withBeatScaled(2.0, score.playedBpm) } }
+            }
+        }
+        if (typing) TempoDialog(
+            (score.quarterBpm / beat).roundToInt(), 20..300,
+            "Sets how fast the written music plays; the notes stay the same. " +
+                (if (hasClick) "" else "If every note looks twice too long or too short, use Half or Double instead."),
+            { typing = false },
+        ) { bpm -> typing = false; change { it.copy(markedBpm = bpm * beat) } }
+        Setting("Upper staff") {
+            Chip("As it sounds", !o.ottava) { change { it.copy(ottava = false) } }
+            Chip("8va (written an octave lower)", o.ottava) { change { it.copy(ottava = true) } }
+        }
+        Setting("Lower staff") {
+            listOf(Clef.BASS to "Bass clef", Clef.TREBLE to "Treble clef", Clef.TREBLE_8VB to "Treble, 8 lower").forEach { (c, label) ->
+                Chip(label, o.lowerClef == c) { change { it.copy(lowerClef = c) } }
+            }
         }
         Setting("Time") {
             TIME_SIGNATURES.forEach { ts -> Chip("$ts", score.timeSignature == ts) { change { it.copy(timeSignature = ts, barShift = 0) } } }
@@ -319,6 +439,10 @@ private fun AdjustPanel(score: Score, o: TranscribeOptions, hasClick: Boolean, c
                 Chip(label, o.finest == t) { change { it.copy(finest = t) } }
             }
             Chip("Triplets", o.triplets) { change { it.copy(triplets = !it.triplets) } }
+        }
+        Setting("Find") {
+            Chip("Accents", o.findAccents) { change { it.copy(findAccents = !it.findAccents) } }
+            Chip("Rolled chords", o.findRolls) { change { it.copy(findRolls = !it.findRolls) } }
         }
         Setting("Hands") {
             val at = o.splitAt

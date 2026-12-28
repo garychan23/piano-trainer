@@ -11,6 +11,8 @@ data class EditedNote(
     val durationBeats: Double,
     val hand: Hand,
     val velocity: Int = Note.DEFAULT_VELOCITY,
+    val accent: Accent? = null,
+    val roll: Roll? = null,
 ) {
     init {
         require(pitch in 0..127) { "pitch $pitch out of range" }
@@ -36,6 +38,27 @@ data class ScoreCorrections(
     fun withMeasure(writtenIndex: Int, notes: List<EditedNote>) =
         copy(measures = measures + (writtenIndex to notes.sortedWith(NOTE_ORDER)), reviewed = reviewed + writtenIndex)
 
+    /** Where a moved note ended up. */
+    data class Moved(val corrections: ScoreCorrections, val measure: Int, val note: EditedNote)
+
+    /**
+     * Moves [note] of written measure [from] by [beats], into a neighbouring bar if it passes the bar line.
+     * Null when there is no bar there. Only the bar the note came from counts as checked.
+     */
+    fun moveNote(song: Song, from: Int, note: EditedNote, beats: Double): Moved? {
+        fun length(w: Int) = song.measures.firstOrNull { it.writtenIndex == w }?.durationBeats
+        var to = from
+        var offset = note.offsetBeats + beats
+        while (offset < -1e-6) { to--; offset += length(to) ?: return null }
+        while (offset >= (length(to) ?: return null) - 1e-6) { offset -= length(to)!!; to++ }
+        val moved = note.copy(offsetBeats = offset.coerceAtLeast(0.0))
+        val source = (measures[from] ?: notesOf(song, from)).toMutableList()
+        if (!source.remove(note)) return null
+        val next = if (to == from) withMeasure(from, source + moved)
+        else withMeasure(from, source).withMeasure(to, (measures[to] ?: notesOf(song, to)) + moved)
+        return Moved(next.copy(reviewed = reviewed + from), to, moved)
+    }
+
     fun withoutMeasure(writtenIndex: Int) = copy(measures = measures - writtenIndex)
 
     fun markReviewed(writtenIndex: Int, done: Boolean = true) =
@@ -51,7 +74,7 @@ data class ScoreCorrections(
             val kept = notes.filter { it.measureIndex !in replacedIdx }
             val added = replaced.flatMap { m ->
                 measures.getValue(m.writtenIndex).map { e ->
-                    Note(e.pitch, m.startBeat + e.offsetBeats, e.durationBeats, e.hand, e.velocity, m.index)
+                    Note(e.pitch, m.startBeat + e.offsetBeats, e.durationBeats, e.hand, e.velocity, m.index, accent = e.accent, roll = e.roll)
                 }
             }
             notes = (kept + added).sortedWith(compareBy<Note> { it.startBeat }.thenBy { it.pitch })
@@ -71,7 +94,7 @@ data class ScoreCorrections(
         fun notesOf(song: Song, writtenIndex: Int): List<EditedNote> {
             val m = song.measures.firstOrNull { it.writtenIndex == writtenIndex } ?: return emptyList()
             return song.notes.filter { it.measureIndex == m.index }
-                .map { EditedNote(it.pitch, it.startBeat - m.startBeat, it.durationBeats, it.hand, it.velocity) }
+                .map { EditedNote(it.pitch, it.startBeat - m.startBeat, it.durationBeats, it.hand, it.velocity, it.accent, it.roll) }
                 .sortedWith(NOTE_ORDER)
         }
     }

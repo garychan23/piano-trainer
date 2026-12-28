@@ -1,6 +1,8 @@
 package com.pianotrainer.game
 
+import com.pianotrainer.model.Accent
 import com.pianotrainer.model.Hand
+import com.pianotrainer.model.Note
 import com.pianotrainer.model.Song
 import kotlin.math.roundToLong
 
@@ -24,6 +26,13 @@ data class TimedNote(
     val hand: Hand,
     val velocity: Int,
     val measureIndex: Int,
+    val accent: Accent? = null,
+    /**
+     * Rolled chords can be spread faster or slower than the app does it: playing the note anywhere
+     * between these two times is right. Both equal [startMs] for other notes.
+     */
+    val earliestMs: Double = startMs,
+    val latestMs: Double = startMs,
 )
 
 /**
@@ -32,12 +41,36 @@ data class TimedNote(
  * so this never needs rebuilding when the tempo slider moves.
  */
 class Timeline(val song: Song) {
-    val notes: List<TimedNote> = song.notes.mapIndexed { i, n ->
-        val start = song.tempoMap.beatToMs(n.startBeat)
-        // Leave a tiny gap so repeated notes re-strike audibly.
-        val end = maxOf(start + 20.0, song.tempoMap.beatToMs(n.endBeat) - 8.0)
-        TimedNote(i, n.pitch, start, end, n.hand, n.velocity, n.measureIndex)
-    }.sortedBy { it.startMs }
+    val notes: List<TimedNote> = run {
+        val rollDelays = rollDelays()
+        song.notes.map { n ->
+            val written = song.tempoMap.beatToMs(n.startBeat)
+            val start = written + (rollDelays[n] ?: 0.0)
+            // Leave a tiny gap so repeated notes re-strike audibly.
+            val end = maxOf(start + 20.0, song.tempoMap.beatToMs(n.endBeat) - 8.0)
+            val rolled = n in rollDelays
+            TimedNote(
+                0, n.pitch, start, end, n.hand, n.velocity, n.measureIndex, n.accent,
+                earliestMs = if (rolled) minOf(start, written) else start,
+                latestMs = if (rolled) maxOf(start, written + ROLL_REACH_MS) else start,
+            )
+        }.sortedBy { it.startMs }.mapIndexed { i, n -> n.copy(index = i) } // a roll can overtake the next note
+    }
+
+    /** How long after its written start each note of a rolled chord sounds. */
+    private fun rollDelays(): Map<Note, Double> {
+        val out = HashMap<Note, Double>()
+        val chords = song.notes.filter { it.roll != null }.groupBy { Triple(it.startBeat, it.roll, if (it.roll!!.acrossHands) null else it.hand) }
+        for ((key, chord) in chords) {
+            if (chord.size < 2) continue
+            val order = chord.sortedBy { it.pitch }.let { if (key.second!!.down) it.reversed() else it }
+            // Short chords roll faster, so the last note still has time to sound.
+            val shortest = chord.minOf { song.tempoMap.durationMs(it.startBeat, it.durationBeats) }
+            val step = minOf(ROLL_STEP_MS, shortest * 0.4 / (chord.size - 1))
+            order.forEachIndexed { i, n -> out[n] = i * step }
+        }
+        return out
+    }
 
     /** Longest note, used to bound searches for notes that are still sounding. */
     val maxNoteMs: Double = notes.maxOfOrNull { it.endMs - it.startMs } ?: 0.0
@@ -106,5 +139,9 @@ class Timeline(val song: Song) {
         /** General MIDI percussion keys used for the metronome (high/low wood block). */
         const val CLICK_ACCENT = 76
         const val CLICK_NORMAL = 77
+        /** Time between the notes of a rolled chord. */
+        const val ROLL_STEP_MS = 50.0
+        /** How long after the chord's written place the last note of a slow roll may come. */
+        const val ROLL_REACH_MS = 350.0
     }
 }

@@ -1,5 +1,6 @@
 package com.pianotrainer.importer
 
+import com.pianotrainer.model.Accent
 import com.pianotrainer.model.Hand
 import com.pianotrainer.model.Pitch
 import org.junit.Assert.assertEquals
@@ -207,5 +208,44 @@ class MusicXmlParserTest {
         assertEquals(0.42f, song.measures[0].confidence!!, 1e-4f)
         assertEquals(null, song.measures[1].confidence)
         assertEquals(2, song.notes.size)
+    }
+
+    private val roll = "<notations><arpeggiate/></notations>"
+    private fun signed(sign: String) = "<notations><articulations>$sign</articulations></notations>"
+
+    @Test fun accentsMakeTheWholeChordLouder() {
+        val song = parse(score("""
+            <measure number="1"><!--attrs-->
+              ${n("C", 4, 4, extra = signed("<accent/>"))}${n("E", 4, 4, chord = true)}
+              ${n("C", 4, 4, extra = signed("<strong-accent type=\"up\"/>"))}${n("C", 4, 4, extra = signed("<tenuto/>"))}${rest(4)}
+            </measure>
+        """, staves = 1))
+        assertEquals(listOf(Accent.NORMAL, Accent.NORMAL, Accent.STRONG, null), song.notes.map { it.accent })
+        val v = song.notes.map { it.velocity }
+        assertTrue(v[0] == v[1] && v[0] > v[3] && v[2] > v[0])
+        assertEquals(80, v[3])
+    }
+
+    @Test fun rollSignOnOneNoteRollsItsChord() {
+        // Converters write the sign on the first note of the chord only.
+        val song = parse(score("""
+            <measure number="1"><!--attrs-->
+              ${n("C", 4, 16, extra = roll)}${n("E", 4, 16, chord = true)}${n("G", 4, 16, chord = true)}
+              <backup><duration>16</duration></backup>
+              ${n("C", 3, 16, staff = 2)}${n("G", 3, 16, staff = 2, chord = true)}
+            </measure>
+        """))
+        assertEquals(setOf(60, 64, 67), song.notes.filter { it.roll != null }.map { it.pitch }.toSet())
+        assertTrue(song.notes.none { it.roll?.acrossHands == true })
+    }
+
+    @Test fun rollSignOnASingleNoteCoversBothHands() {
+        val song = parse(score("""
+            <measure number="1"><!--attrs-->
+              ${n("E", 5, 16)}<backup><duration>16</duration></backup>${n("C", 3, 16, staff = 2, extra = roll)}
+            </measure>
+            <measure number="2">${n("E", 5, 16, extra = roll)}<backup><duration>16</duration></backup>${rest(16, staff = 2)}</measure>
+        """))
+        assertEquals(listOf(true, true, null), song.notes.map { it.roll?.acrossHands })
     }
 }

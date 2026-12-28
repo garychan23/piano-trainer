@@ -5,6 +5,7 @@ import androidx.room.Room
 import com.pianotrainer.app.data.AppDatabase
 import com.pianotrainer.app.data.LibraryBackup
 import com.pianotrainer.app.data.SettingsStore
+import com.pianotrainer.app.data.SongSound
 import com.pianotrainer.app.data.SongRepository
 import com.pianotrainer.midi.MidiConnectionManager
 import com.pianotrainer.playback.Player
@@ -17,7 +18,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import com.pianotrainer.app.audio.PhoneSpeaker
 import com.pianotrainer.app.audio.PianoOutput
+import com.pianotrainer.input.InputState
 import java.io.File
 
 /** Simple manual dependency container (no DI framework needed at this size). */
@@ -38,7 +41,7 @@ class PianoApplication : Application() {
     lateinit var midi: MidiConnectionManager
         private set
 
-    /** Sends songs to the piano over MIDI when "Play through the piano" is on. */
+    /** Sends songs to the piano over MIDI when that is where they should be heard. */
     @Volatile var pianoOutput: PianoOutput? = null
         private set
 
@@ -68,15 +71,25 @@ class PianoApplication : Application() {
                 pianoOutput?.channel = s.pianoChannel
             }
         }
+        // When the phone should play, don't let its sound end up in the piano.
+        appScope.launch {
+            val speaker = PhoneSpeaker(this@PianoApplication, player.await() ?: return@launch)
+            combine(settings.settings, midi.state) { s, m -> s.soundOnPhone to (m as? InputState.Connected)?.name }
+                .distinctUntilChanged()
+                .collect { (phone, piano) -> speaker.pianoName = piano; speaker.wanted = phone }
+        }
         // Route the song to the piano when that's switched on and the piano can receive.
         appScope.launch {
             val p = player.await() ?: return@launch
             val out = PianoOutput(p, midi)
             out.channel = settings.settings.value.pianoChannel
             pianoOutput = out
-            combine(settings.settings, midi.canSendToPiano) { s, can -> s.soundOnPiano && can }
+            combine(settings.settings, midi.canSendToPiano) { s, can -> if (can) s.songSound else SongSound.PHONE }
                 .distinctUntilChanged()
-                .collect { on -> if (on) out.start() else out.stop() }
+                .collect { sound ->
+                    out.phoneToo = sound == SongSound.BOTH
+                    if (sound == SongSound.PHONE) out.stop() else out.start()
+                }
         }
         midi.autoConnect()
     }

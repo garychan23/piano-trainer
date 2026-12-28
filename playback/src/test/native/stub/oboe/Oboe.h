@@ -29,7 +29,10 @@ public:
   AudioStreamBuilder* setSharingMode(SharingMode) { return this; } AudioStreamBuilder* setFormat(AudioFormat) { return this; }
   AudioStreamBuilder* setChannelCount(ChannelCount) { return this; } AudioStreamBuilder* setUsage(Usage) { return this; }
   AudioStreamBuilder* setContentType(ContentType) { return this; } AudioStreamBuilder* setDataCallback(AudioStreamDataCallback*) { return this; }
+  AudioStreamBuilder* setDeviceId(int32_t id) { device = id; return this; }
+  static inline int32_t device = 0;
+  static inline int opened = 0;
   AudioStreamBuilder* setErrorCallback(AudioStreamErrorCallback*) { return this; }
-  Result openStream(std::shared_ptr<AudioStream>& s) { s = std::make_shared<AudioStream>(); return Result::OK; }
+  Result openStream(std::shared_ptr<AudioStream>& s) { opened++; if (device == 99) return Result::ErrorDisconnected; s = std::make_shared<AudioStream>(); return Result::OK; }
 };
 }

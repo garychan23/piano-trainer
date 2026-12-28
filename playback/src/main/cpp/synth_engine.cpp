@@ -47,7 +47,13 @@ bool SynthEngine::openStream() {
         ->setContentType(oboe::ContentType::Music)
         ->setDataCallback(this)
         ->setErrorCallback(this);
+    if (deviceId_ != 0) b.setDeviceId(deviceId_);
     oboe::Result r = b.openStream(stream_);
+    if (r != oboe::Result::OK && deviceId_ != 0) {
+        LOGE("Device %d refused (%s), using the default", deviceId_, oboe::convertToText(r));
+        b.setDeviceId(0);   // oboe::kUnspecified
+        r = b.openStream(stream_);
+    }
     if (r != oboe::Result::OK) {
         LOGE("openStream failed: %s", oboe::convertToText(r));
         return false;
@@ -59,6 +65,7 @@ bool SynthEngine::openStream() {
 
 bool SynthEngine::start() {
     if (!synth_) return false;
+    std::lock_guard<std::mutex> lock(streamMutex_);
     if (!openStream()) return false;
     tsf_set_output(synth_, TSF_STEREO_INTERLEAVED, sampleRate_, -6.0f);
     tsf_set_max_voices(synth_, 128);   // pre-allocate so the audio thread never mallocs voices
@@ -77,21 +84,38 @@ bool SynthEngine::start() {
 }
 
 void SynthEngine::stop() {
-    if (stream_) {
-        stream_->stop();
-        stream_->close();
-        stream_.reset();
-    }
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    closeStream();
 }
 
-void SynthEngine::onErrorAfterClose(oboe::AudioStream*, oboe::Result error) {
+void SynthEngine::closeStream() {
+    if (!stream_) return;
+    stream_->stop();
+    stream_->close();
+    stream_.reset();
+}
+
+/** Starts a newly opened stream, which may run at another sample rate than the last one. */
+void SynthEngine::startStream() {
+    tsf_set_output(synth_, TSF_STEREO_INTERLEAVED, sampleRate_, -6.0f);
+    stream_->requestStart();
+}
+
+void SynthEngine::setOutputDevice(int32_t id) {
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (id == deviceId_) return;
+    deviceId_ = id;
+    closeStream();
+    if (openStream()) startStream();
+}
+
+void SynthEngine::onErrorAfterClose(oboe::AudioStream* closed, oboe::Result error) {
     // Headphones unplugged, Bluetooth route change, etc.: reopen on the new device.
     LOGI("Stream closed (%s), reopening", oboe::convertToText(error));
+    std::lock_guard<std::mutex> lock(streamMutex_);
+    if (stream_.get() != closed) return;   // already replaced by setOutputDevice
     stream_.reset();
-    if (openStream()) {
-        tsf_set_output(synth_, TSF_STEREO_INTERLEAVED, sampleRate_, -6.0f);
-        stream_->requestStart();
-    }
+    if (openStream()) startStream();
 }
 
 void SynthEngine::setEvents(std::vector<Event>&& events, double songLengthMs) {
@@ -154,6 +178,7 @@ void SynthEngine::liveNoteOff(int channel, int key) {
 }
 
 double SynthEngine::outputLatencyMs() {
+    std::lock_guard<std::mutex> lock(streamMutex_);
     if (!stream_) return -1.0;
     auto result = stream_->calculateLatencyMillis();
     return result ? result.value() : -1.0;

@@ -67,6 +67,16 @@ class ScoringEngine(
     hands: Set<Hand> = setOf(Hand.RIGHT, Hand.LEFT),
 ) {
     private val notes = timeline.notes
+    /** The furthest any note's allowed time reaches from where it is drawn (rolled chords). */
+    private val slack = notes.maxOfOrNull { maxOf(it.startMs - it.earliestMs, it.latestMs - it.startMs) } ?: 0.0
+
+    /** How early (negative) or late a key press is; anywhere inside a roll's time is exactly right. */
+    private fun offset(n: TimedNote, songMs: Double) = when {
+        songMs < n.earliestMs -> songMs - n.earliestMs
+        songMs > n.latestMs -> songMs - n.latestMs
+        else -> 0.0
+    }
+
     private val scored = BooleanArray(notes.size) { notes[it].hand in hands }
 
     /** Per-note judgement: -1 = not yet judged, otherwise [Judgement.ordinal]. Read by the renderer. */
@@ -93,13 +103,13 @@ class ScoringEngine(
         advance(songMs - config.goodMs) // anything already out of reach is a miss first
         var best = -1
         var bestDelta = Double.MAX_VALUE
-        var i = timeline.firstNoteStartingAtOrAfter(songMs - config.goodMs)
+        var i = timeline.firstNoteStartingAtOrAfter(songMs - config.goodMs - slack)
         while (i < notes.size) {
             val n = notes[i]
-            if (n.startMs > songMs + config.goodMs) break
+            if (n.startMs > songMs + config.goodMs + slack) break
             if (scored[i] && judgements[i] < 0 && n.pitch == pitch) {
-                val d = abs(songMs - n.startMs)
-                if (d < bestDelta) { bestDelta = d; best = i }
+                val d = abs(offset(n, songMs))
+                if (d <= config.goodMs && d < bestDelta) { bestDelta = d; best = i }
             }
             i++
         }
@@ -107,7 +117,7 @@ class ScoringEngine(
             extras += pitch to songMs
             return HitResult.Extra(pitch, songMs)
         }
-        val offset = songMs - notes[best].startMs
+        val offset = offset(notes[best], songMs)
         val j = if (abs(offset) <= config.perfectMs) Judgement.PERFECT else Judgement.GOOD
         judgements[best] = j.ordinal
         offsets[best] = offset
@@ -122,12 +132,12 @@ class ScoringEngine(
     /** Marks every scored note whose Good window has closed before [songMs] as a miss. */
     fun advance(songMs: Double): Int {
         var missed = 0
-        while (missCursor < notes.size && notes[missCursor].startMs + config.goodMs < songMs) {
+        while (missCursor < notes.size && notes[missCursor].latestMs + config.goodMs < songMs) {
             if (scored[missCursor] && judgements[missCursor] < 0) {
                 judgements[missCursor] = Judgement.MISS.ordinal
                 combo = 0
                 lastJudgement = Judgement.MISS
-                lastJudgementAtMs = notes[missCursor].startMs + config.goodMs
+                lastJudgementAtMs = notes[missCursor].latestMs + config.goodMs
                 missed++
             }
             missCursor++

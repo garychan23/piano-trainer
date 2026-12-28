@@ -21,6 +21,7 @@ internal class NativeSynth private constructor(private var handle: Long) {
     fun outputLatencyMs(): Double = nativeOutputLatency(handle)
     fun clock(out: DoubleArray) = nativeClock(handle, out)
     fun setWaitGate(ms: Double) = nativeSetWaitGate(handle, ms)
+    fun setOutputDevice(id: Int) = nativeSetOutputDevice(handle, id)
     fun setSongMuted(muted: Boolean) = nativeSetSongMuted(handle, muted)
     fun setCountIn(times: DoubleArray, accents: BooleanArray, startMs: Double) = nativeSetCountIn(handle, times, accents, startMs)
 
@@ -48,6 +49,7 @@ internal class NativeSynth private constructor(private var handle: Long) {
     private external fun nativeOutputLatency(h: Long): Double
     private external fun nativeClock(h: Long, out: DoubleArray)
     private external fun nativeSetWaitGate(h: Long, ms: Double)
+    private external fun nativeSetOutputDevice(h: Long, id: Int)
     private external fun nativeSetSongMuted(h: Long, m: Boolean)
     private external fun nativeSetCountIn(h: Long, times: DoubleArray, accents: BooleanArray, startMs: Double)
 
