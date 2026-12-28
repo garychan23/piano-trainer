@@ -16,6 +16,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.UUID
 
 /** What the correction editor needs for one converted song. */
@@ -27,6 +29,9 @@ class OmrSongData(
     val recognised: Song,
     val corrections: ScoreCorrections,
 )
+
+/** What restoring a backup did. [damaged] songs were listed in it but their files were missing or cut short. */
+class RestoreResult(val added: List<Long>, val alreadyHere: Int, val damaged: Int)
 
 /** A recording from the piano: what was played, and the choices for writing it out. */
 class RecordingData(val entity: SongEntity, val dir: File, val take: Take, val options: TranscribeOptions)
@@ -78,6 +83,14 @@ class SongRepository(
      */
     suspend fun import(uri: Uri, progress: (String) -> Unit = {}): List<Long> = withContext(Dispatchers.IO) {
         val name = displayName(uri) ?: "Imported song"
+        if (isBackup(uri)) {
+            progress("Restoring your library…")
+            val result = restore(uri)
+            if (result.damaged > 0) throw ImportException(
+                "Restored ${result.added.size} songs, but ${result.damaged} in this backup are damaged and were left out",
+            )
+            return@withContext result.added
+        }
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw ImportException("Couldn't open $name")
         if (bytes.size > 200 * 1024 * 1024) throw ImportException("$name is too large")
@@ -153,6 +166,78 @@ class SongRepository(
         val remaining = data.layout.measures.indices.count { data.layout.isLow(it) && it !in corrections.reviewed }
         dao.get(data.entity.id)?.let { e ->
             dao.update(e.copy(noteCount = fixed.notes.size, durationMs = fixed.lengthMs.toLong(), reviewCount = remaining))
+        }
+    }
+
+    // ------------------------------------------------------------------ backup
+
+    /** Changes when there's something new to back up. Playing a song counts once a day, not every time. */
+    suspend fun fingerprint(): String = withContext(Dispatchers.IO) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun add(vararg parts: Any?) = digest.update((parts.joinToString("\u0000") + "\n").toByteArray())
+        folderDao.all().forEach { add(it.id, it.name, it.sortOrder) }
+        val all = dao.all()
+        for (s in all) {
+            add(s.location, s.title, s.composer, s.folderId, s.sortOrder, s.bestScore, s.reviewCount)
+            if (!s.bundled) LibraryArchive.filesOf(songsDir, LibraryArchive.keyOf(s)).forEach { name ->
+                val f = File(songsDir, name)
+                add(name, f.length(), f.lastModified())
+            }
+        }
+        add(all.maxOfOrNull { it.lastPlayedAt ?: 0L }?.div(24 * 60 * 60 * 1000L))
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    suspend fun writeArchive(out: OutputStream) = withContext(Dispatchers.IO) {
+        LibraryArchive.write(out, songsDir, dao.all(), folderDao.all())
+    }
+
+    private fun isBackup(uri: Uri): Boolean =
+        context.contentResolver.openInputStream(uri)?.use { LibraryArchive.isArchive(it) } ?: false
+
+    /**
+     * Adds the songs of a backup that aren't on this phone yet, with their corrections, folders and
+     * progress. A song that is already here is left as it is, since it may have newer changes.
+     */
+    private suspend fun restore(uri: Uri): RestoreResult {
+        val unpacked = File(songsDir, ".restore").apply { deleteRecursively(); mkdirs() }
+        try {
+            val backup = context.contentResolver.openInputStream(uri)?.use { LibraryArchive.extract(it, unpacked) }
+                ?: throw ImportException("Couldn't open the backup")
+            val here = dao.all().associateBy { LibraryArchive.keyOf(it) }
+            val folderIds = folderDao.all().associateTo(HashMap()) { it.name to it.id }
+            for (name in backup.folders) if (name !in folderIds) folderIds[name] = createFolder(name)
+            val added = mutableListOf<Long>()
+            var alreadyHere = 0
+            var damaged = 0
+            for (song in backup.songs) {
+                val existing = here[song.key]
+                val folderId = song.folder?.let { folderIds[it] }
+                when {
+                    song.entity.bundled -> existing?.takeIf { it.lastPlayedAt == null }?.let {
+                        dao.update(it.copy(
+                            lastPlayedAt = song.entity.lastPlayedAt, bestScore = song.entity.bestScore,
+                            progress = song.entity.progress, folderId = it.folderId ?: folderId,
+                        ))
+                    }
+                    existing != null -> alreadyHere++
+                    !LibraryArchive.isComplete(song, unpacked) -> damaged++
+                    else -> {
+                        for (top in song.files.mapTo(LinkedHashSet()) { it.substringBefore('/') }) {
+                            val to = File(songsDir, top)
+                            to.deleteRecursively() // left behind by a restore that was interrupted
+                            if (!File(unpacked, top).renameTo(to)) throw ImportException("Couldn't store ${song.entity.title}")
+                        }
+                        added += dao.insert(song.entity.copy(
+                            location = File(songsDir, song.key).absolutePath,
+                            folderId = folderId, sortOrder = dao.maxOrder() + 1,
+                        ))
+                    }
+                }
+            }
+            return RestoreResult(added, alreadyHere, damaged)
+        } finally {
+            unpacked.deleteRecursively()
         }
     }
 

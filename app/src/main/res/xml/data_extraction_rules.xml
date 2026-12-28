@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- 32 MB, copied out of the app on first start. With it in, the total is over Android's
+             25 MB limit and nothing at all would be backed up. -->
+        <exclude domain="file" path="GeneralUser-GS.sf2" />
+        <!-- Access to the backup file someone picked doesn't move to another phone. -->
+        <exclude domain="sharedpref" path="library_backup.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="GeneralUser-GS.sf2" />
+        <exclude domain="sharedpref" path="library_backup.xml" />
+    </device-transfer>
+</data-extraction-rules>

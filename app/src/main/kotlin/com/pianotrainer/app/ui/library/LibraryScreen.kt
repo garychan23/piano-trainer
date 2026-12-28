@@ -114,6 +114,7 @@ fun LibraryScreen(
     var renameFolder by remember { mutableStateOf<FolderEntity?>(null) }
     var moveSong by remember { mutableStateOf<SongEntity?>(null) }
     val app = LocalContext.current.applicationContext as PianoApplication
+    val backup by app.backup.state.collectAsStateWithLifecycle()
     var crashReport by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         crashReport = withContext(Dispatchers.IO) { app.crashFile.takeIf { it.exists() }?.readText() }
@@ -220,6 +221,14 @@ fun LibraryScreen(
                 if (sort == LibrarySort.CUSTOM) item {
                     Text("My order: use the arrows on each song to move it.", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                backup.error?.let { problem ->
+                    item {
+                        Card(
+                            Modifier.fillMaxWidth().clickable(onClick = onOpenSettings),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        ) { Text("Library backup: $problem", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
+                    }
                 }
                 importing?.let { status ->
                     item {
