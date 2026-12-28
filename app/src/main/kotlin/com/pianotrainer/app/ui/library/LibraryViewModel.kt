@@ -130,8 +130,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     val ids = repo.import(uri) { _importing.value = it }
                     added += ids.size
-                    // Importing while a folder is open files the new songs there.
-                    (filter.value as? FolderFilter.In)?.let { f -> ids.forEach { repo.moveToFolder(it, f.id) } }
+                    // Importing while a folder is open files the new songs there, except restored ones that have their own.
+                    (filter.value as? FolderFilter.In)?.let { f ->
+                        ids.forEach { if (repo.get(it)?.folderId == null) repo.moveToFolder(it, f.id) }
+                    }
                 } catch (e: Exception) {
                     errors += e.message ?: "Import failed"
                 }

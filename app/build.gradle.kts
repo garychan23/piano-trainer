@@ -22,8 +22,8 @@ android {
         applicationId = "com.pianotrainer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.6.0"
+        versionCode = 12
+        versionName = "0.8.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
@@ -43,6 +43,14 @@ android {
             isMinifyEnabled = false
             // Signed with your personal key when keystore.properties exists, otherwise the debug key.
             signingConfig = signingConfigs.findByName("personal") ?: signingConfigs.getByName("debug")
+        }
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Robolectric fetches Android itself on the first run; Maven Central often answers 429 here.
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
         }
     }
 
@@ -93,4 +101,9 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.coroutines.android)
+    implementation(libs.work.runtime)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.json) // Android's own org.json is only a stub in unit tests
+    testImplementation(libs.robolectric) // Room, files and content providers without a phone
 }
