@@ -2,6 +2,7 @@ package com.pianotrainer.app.ui.settings
 
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -49,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
 import com.pianotrainer.app.data.AppSettings
 import com.pianotrainer.app.data.ConverterClient
+import com.pianotrainer.app.data.LibraryBackup
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
@@ -218,6 +220,11 @@ fun SettingsScreen(onBack: () -> Unit, onCalibrate: () -> Unit) {
 
             HorizontalDivider()
 
+            // ---------------- Library backup
+            BackupSection(app.backup)
+
+            HorizontalDivider()
+
             // ---------------- PDF converter
             ConverterSection(settings.converterAddress) { addr -> app.settings.update { it.copy(converterAddress = addr) } }
             Spacer(Modifier.height(24.dp))
@@ -241,6 +248,42 @@ private fun DeviceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, nam
 }
 
 @Composable
+private fun BackupSection(backup: LibraryBackup) {
+    val state by backup.state.collectAsStateWithLifecycle()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        uri?.let(backup::use)
+    }
+    Text("Library backup", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "Your songs are stored on this phone. Keep a second copy in one file, on the phone or in Google Drive: " +
+            "sheet music with your corrections, recordings, folders and scores. It updates itself after every change.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    state.fileName?.let { name ->
+        Text(listOfNotNull(name, state.place).joinToString(" · "), fontWeight = FontWeight.SemiBold)
+        state.savedAt?.let {
+            Text("Last saved ${DateUtils.formatDateTime(LocalContext.current, it, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)}",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    state.error?.let { Text(it, color = PianoColors.Miss, style = MaterialTheme.typography.bodySmall) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.fileName == null) {
+            Button(onClick = { picker.launch(LibraryBackup.SUGGESTED_NAME) }) { Text("Choose where to save") }
+        } else {
+            Button(enabled = !state.saving, onClick = backup::saveNow) { Text("Save now") }
+            TextButton(enabled = !state.saving, onClick = { picker.launch(LibraryBackup.SUGGESTED_NAME) }) { Text("Change") }
+            TextButton(enabled = !state.saving, onClick = backup::stop) { Text("Turn off") }
+        }
+        if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+    }
+    Text(
+        "To get everything back, for example on a new phone, open the backup file with the Import button in the library.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
 private fun ConverterSection(saved: String, onSave: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var text by rememberSaveable(saved) { mutableStateOf(saved) }
@@ -248,7 +291,8 @@ private fun ConverterSection(saved: String, onSave: (String) -> Unit) {
     var testing by remember { mutableStateOf(false) }
     Text("PDF converter on your PC", style = MaterialTheme.typography.titleMedium)
     Text(
-        "PDFs are converted on your PC. Run the converter there (start-converter.bat) and type the address it shows, " +
+        "The PC is only needed while a new PDF is being converted. After that the song is stored on this phone. " +
+            "Run the converter on the PC (start-converter.bat) and type the address it shows, " +
             "like 192.168.1.20:8765. The phone must be on the same Wi-Fi.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

@@ -50,6 +50,9 @@ interface FolderDao {
     @Query("SELECT * FROM folders ORDER BY sortOrder, name COLLATE NOCASE")
     fun observeAll(): Flow<List<FolderEntity>>
 
+    @Query("SELECT * FROM folders ORDER BY sortOrder, name COLLATE NOCASE")
+    suspend fun all(): List<FolderEntity>
+
     @Insert
     suspend fun insert(folder: FolderEntity): Long
 
@@ -67,6 +70,9 @@ interface FolderDao {
 interface SongDao {
     @Query("SELECT * FROM songs ORDER BY bundled ASC, COALESCE(lastPlayedAt, addedAt) DESC")
     fun observeAll(): Flow<List<SongEntity>>
+
+    @Query("SELECT * FROM songs ORDER BY sortOrder, id")
+    suspend fun all(): List<SongEntity>
 
     @Query("SELECT * FROM songs WHERE id = :id")
     suspend fun get(id: Long): SongEntity?

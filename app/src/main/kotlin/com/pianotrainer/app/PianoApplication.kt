@@ -3,6 +3,7 @@ package com.pianotrainer.app
 import android.app.Application
 import androidx.room.Room
 import com.pianotrainer.app.data.AppDatabase
+import com.pianotrainer.app.data.LibraryBackup
 import com.pianotrainer.app.data.SettingsStore
 import com.pianotrainer.app.data.SongSound
 import com.pianotrainer.app.data.SongRepository
@@ -29,6 +30,10 @@ class PianoApplication : Application() {
     lateinit var repository: SongRepository
         private set
 
+    /** Keeps a copy of the library in a file on the phone or in Google Drive. */
+    lateinit var backup: LibraryBackup
+        private set
+
     lateinit var settings: SettingsStore
         private set
 
@@ -53,6 +58,7 @@ class PianoApplication : Application() {
         settings = SettingsStore(this)
         repository = SongRepository(this, db.songDao(), settings, db.folderDao())
         appScope.launch { runCatching { repository.seedBundledSongs() } }
+        backup = LibraryBackup(this, repository, appScope).also { it.start() }
         midi = MidiConnectionManager(this, appScope)
         player = appScope.async(Dispatchers.IO) {
             runCatching { Player.create(SoundFontInstaller.install(this@PianoApplication).absolutePath) }.getOrNull()
