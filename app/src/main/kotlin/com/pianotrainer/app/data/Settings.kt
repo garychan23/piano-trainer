@@ -56,7 +56,7 @@ class SettingsStore(context: Context) {
         goodMs = prefs.getFloat("goodMs", 100f).toDouble(),
         waitMode = prefs.getBoolean("waitMode", false),
         countIn = prefs.getBoolean("countIn", true),
-        // Up to 0.6 this was a switch between phone and piano, saved as "songOnPiano". And before that
+        // Up to 0.8 this was a switch between phone and piano, saved as "songOnPiano". And before that
         // "soundOnPiano" was the key while this was off by default; every save wrote it, so its
         // false says nothing about what was wanted.
         songSound = prefs.getString("songSound", null)?.let { s -> SongSound.entries.firstOrNull { it.name == s } }

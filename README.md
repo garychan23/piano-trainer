@@ -79,6 +79,12 @@ practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-n
 - **Share** as PDF or MusicXML (opens in MuseScore).
 - MusicXML import now uses the loudness stored on each note, when the file has it.
 
+## What 0.9.0 adds
+- **Edit a recording's notes**: tap a note to change its pitch, timing, length, hand, accent or roll, or delete it. "Add notes" puts new ones where you tap.
+- **Choose where songs play**: phone, piano or both.
+- **Lower staff clef** per recording (bass, treble, treble an octave lower), **12/8 time**, and **tempos you can type**.
+- **Rolled chords and accents** are read from imported scores, found in recordings, played and drawn.
+
 ## Project layout
 | Module | What it holds |
 |---|---|

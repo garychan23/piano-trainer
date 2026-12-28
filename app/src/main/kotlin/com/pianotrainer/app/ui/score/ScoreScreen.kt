@@ -190,9 +190,11 @@ fun ScoreScreen(songId: Long, onBack: () -> Unit, onPractice: () -> Unit, vm: Sc
                     ) {
                         PlayButton("Play", playing == Playing.WRITTEN) { vm.play(Playing.WRITTEN) }
                         PlayButton("As played", playing == Playing.ORIGINAL) { vm.play(Playing.ORIGINAL) }
+                        Button(onClick = { vm.stop(); onPractice() }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Practice") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(adding, { adding = !adding; adjusting = false; selected = null }, { Text("Add notes") }, leadingIcon = { Icon(Icons.Default.Add, null, Modifier.size(18.dp)) })
                         FilterChip(adjusting, { adjusting = !adjusting; adding = false; selected = null }, { Text("Adjust") }, leadingIcon = { Icon(Icons.Default.Tune, null, Modifier.size(18.dp)) })
-                        Button(onClick = { vm.stop(); onPractice() }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("Practice") }
                     }
                 }
             }
@@ -328,11 +330,11 @@ private fun NotePanel(id: Int, place: NotePlace, score: Score, vm: ScoreViewMode
             ArrowBtn(Icons.Default.KeyboardArrowRight, "Later") { vm.moveNote(id, 1) }
             ArrowBtn(Icons.Default.KeyboardDoubleArrowUp, "Up an octave") { pitch(place.pitch + 12) }
             ArrowBtn(Icons.Default.KeyboardDoubleArrowDown, "Down an octave") { pitch(place.pitch - 12) }
+            TextButton(onClick = onClose) { Text("Done") }
         }
-        PanelRow {
-            NoteNameField("F#4", "Set", flats, ::pitch)
-            // Small crushed notes have no length of their own.
-            if (place.ticks > 0) LengthRow(place.ticks.toDouble() / TPQ) { beats -> vm.editNote(id) { it.copy(ticks = (beats * TPQ).roundToInt()) } }
+        // Small crushed notes have no length of their own.
+        if (place.ticks > 0) PanelRow {
+            LengthRow(place.ticks.toDouble() / TPQ) { beats -> vm.editNote(id) { it.copy(ticks = (beats * TPQ).roundToInt()) } }
         }
         PanelRow {
             TextButton(onClick = {
@@ -344,7 +346,7 @@ private fun NotePanel(id: Int, place: NotePlace, score: Score, vm: ScoreViewMode
                 if (vm.canRoll(id)) FilterChip(event.roll != null, { vm.nextRoll(id) }, { Text(rollLabel(event.roll)) })
             }
             TextButton(onClick = { onDeleted(); vm.change { it.copy(removed = it.removed + id) } }) { Text("Delete") }
-            TextButton(onClick = onClose) { Text("Done") }
+            NoteNameField("F#4", "Set", flats, ::pitch)
         }
     }
 }
