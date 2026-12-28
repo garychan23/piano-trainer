@@ -33,6 +33,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val pianoApp = app as PianoApplication
     private val repo = pianoApp.repository
 
+    fun canEdit(song: SongEntity) = repo.canEdit(song)
+
     val folders: StateFlow<List<FolderEntity>> = repo.folders.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _filter = MutableStateFlow<FolderFilter>(FolderFilter.All)

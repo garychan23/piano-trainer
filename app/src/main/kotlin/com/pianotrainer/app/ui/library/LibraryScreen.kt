@@ -255,7 +255,7 @@ fun LibraryScreen(
                         folderName = folders.firstOrNull { it.id == song.folderId }?.name?.takeIf { filter == FolderFilter.All },
                         onClick = { if (song.format == SongRepository.FORMAT_RECORDING) onOpenSheet(song.id) else onOpenSong(song.id) },
                         onDelete = { confirmDelete = song },
-                        onEdit = if (song.format == SongRepository.FORMAT_OMR) ({ onOpenEditor(song.id) }) else null,
+                        onEdit = if (vm.canEdit(song)) ({ onOpenEditor(song.id) }) else null,
                         onMoveToFolder = { moveSong = song },
                         onUp = if (sort == LibrarySort.CUSTOM && index > 0) ({ vm.move(song, -1) }) else null,
                         onDown = if (sort == LibrarySort.CUSTOM && index < list.lastIndex) ({ vm.move(song, 1) }) else null,

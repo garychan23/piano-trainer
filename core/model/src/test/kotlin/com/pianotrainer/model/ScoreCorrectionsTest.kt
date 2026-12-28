@@ -26,6 +26,24 @@ class ScoreCorrectionsTest {
     )
 
     @Test
+    fun aNoteCanMoveByABeatAndAcrossTheBarLine() {
+        val note = ScoreCorrections.notesOf(song, 0)[1] // beat 2
+        val later = ScoreCorrections().moveNote(song, 0, note, 1.0)!!
+        assertEquals(0 to 2.0, later.measure to later.note.offsetBeats)
+        val next = later.corrections.moveNote(song, 0, later.note, 2.0)!!
+        assertEquals(1 to 0.0, next.measure to next.note.offsetBeats)
+        assertEquals(setOf(0), next.corrections.reviewed)
+        val fixed = next.corrections.applyTo(song)
+        assertEquals(listOf(60 to 0.0, 60 to 4.0, 48 to 8.0, 62 to 8.0), fixed.notes.map { it.pitch to it.startBeat })
+        val back = next.corrections.moveNote(song, 1, next.note, -3.0)!!
+        assertEquals(0 to 1.0, back.measure to back.note.offsetBeats)
+        assertEquals(song.notes, back.corrections.applyTo(song).notes)
+        // Nothing before the first bar or after the last.
+        assertEquals(null, ScoreCorrections().moveNote(song, 0, note, -2.0))
+        assertEquals(null, ScoreCorrections().moveNote(song, 1, ScoreCorrections.notesOf(song, 1)[0], 4.0))
+    }
+
+    @Test
     fun editingAWrittenMeasureFixesEveryRepeatOfIt() {
         val notes = ScoreCorrections.notesOf(song, 0).toMutableList()
         assertEquals(listOf(60, 62), notes.map { it.pitch })

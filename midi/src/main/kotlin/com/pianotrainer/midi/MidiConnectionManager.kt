@@ -2,6 +2,7 @@ package com.pianotrainer.midi
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
@@ -19,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.pianotrainer.input.InputKind
@@ -92,6 +94,10 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
     private var wantConnected = false
     private var reconnectJob: Job? = null
     private var scanStopJob: Job? = null
+
+    /** A Bluetooth connection being made. Only the latest one counts; what an older one opens is closed again. */
+    private class Opening(val since: Long = SystemClock.elapsedRealtime())
+    private var opening: Opening? = null
 
     val isMidiSupported: Boolean get() = midi != null
     val isBluetoothOn: Boolean get() = bluetooth?.isEnabled == true
@@ -237,14 +243,30 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
         _state.value = InputState.Connecting(name)
         val btDevice = runCatching { bt.getRemoteDevice(address) }.getOrNull()
             ?: run { _state.value = InputState.Failed("Unknown device"); return }
+        val mine = Opening()
+        opening = mine
+        openBluetooth(mm, btDevice, name, mine, triesLeft = 6)
+    }
+
+    private fun openBluetooth(mm: MidiManager, btDevice: BluetoothDevice, name: String, mine: Opening, triesLeft: Int, early: MidiDevice? = null) {
         mm.openBluetoothDevice(btDevice, { d ->
-            if (d == null) {
-                onConnectionLost("Couldn't reach $name")
-            } else {
-                attach(d, name, InputKind.MIDI_BLUETOOTH)
+            when {
+                opening !== mine -> runCatching { d?.close() }
+                d == null -> onConnectionLost("Couldn't reach $name")
+                // Android can hand over the piano before it knows its ports: then its info is null and no
+                // port can be opened yet. Holding on to it keeps the link up while asking again.
+                infoOf(d) == null && triesLeft > 0 -> handler.postDelayed({
+                    if (opening === mine) openBluetooth(mm, btDevice, name, mine, triesLeft - 1, d) else runCatching { d.close() }
+                }, 500)
+                else -> attach(d, name, InputKind.MIDI_BLUETOOTH)
             }
+            runCatching { early?.close() }
         }, handler)
     }
+
+    /** The device's description. Declared as always there, but null when Android isn't ready with it. */
+    @Suppress("USELESS_ELVIS")
+    private fun infoOf(d: MidiDevice): MidiDeviceInfo? = d.info ?: null
 
     private fun connect(info: MidiDeviceInfo, kind: InputKind) {
         val mm = midi ?: return
@@ -255,19 +277,21 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
     }
 
     private fun attach(d: MidiDevice, name: String, kind: InputKind) {
-        // The device's *output* port carries what the piano plays.
-        val p = (0 until d.info.outputPortCount).firstNotNullOfOrNull { d.openOutputPort(it) }
-        if (p == null) {
+        opening = null
+        val info = infoOf(d)
+        // The device's *output* port carries what the piano plays. Opening one can fail inside Android.
+        val p = runCatching { (0 until (info?.outputPortCount ?: 0)).firstNotNullOfOrNull { d.openOutputPort(it) } }.getOrNull()
+        if (info == null || p == null) {
             runCatching { d.close() }
-            onConnectionLost("$name has no MIDI output")
+            onConnectionLost(if (info == null) "$name isn't ready yet" else "$name has no MIDI output")
             return
         }
         p.connect(receiver)
         device = d
         port = p
-        toPiano = if (d.info.inputPortCount > 0) runCatching { d.openInputPort(0) }.getOrNull() else null
+        toPiano = if (info.inputPortCount > 0) runCatching { d.openInputPort(0) }.getOrNull() else null
         _canSend.value = toPiano != null
-        connectedInfoId = d.info.id
+        connectedInfoId = info.id
         reconnectJob?.cancel()
         _kind.value = kind
         _state.value = InputState.Connected(name)
@@ -291,7 +315,11 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
             while (wantConnected && device == null) {
                 delay(wait)
                 if (device != null || !wantConnected) break
-                handler.post { if (device == null) openBluetooth(r.address, r.name) }
+                handler.post {
+                    // Connecting can take longer than the gap between tries; give it time to finish.
+                    val busy = opening?.let { SystemClock.elapsedRealtime() - it.since < 20_000 } == true
+                    if (device == null && wantConnected && !busy) openBluetooth(r.address, r.name)
+                }
                 wait = (wait * 2).coerceAtMost(30_000L)
             }
         }
@@ -320,6 +348,7 @@ class MidiConnectionManager(context: Context, private val scope: CoroutineScope)
     }
 
     private fun closeDevice() {
+        opening = null
         runCatching { toPiano?.close() }
         toPiano = null
         _canSend.value = false

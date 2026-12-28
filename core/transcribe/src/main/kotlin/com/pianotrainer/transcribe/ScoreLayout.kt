@@ -214,7 +214,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
         // Ties that continue on the next line.
         open.forEachIndexed { s, map -> map.values.forEach { staffs[s].tie(it.x, it.y, endX - 0.2f, it.y, it.up) } }
 
-        val above = max(1.5f, -staffs[0].minY) + if (firstIndex == 0) 3.2f else 1.6f
+        val above = max(1.5f, -staffs[0].minY) + (if (firstIndex == 0) 3.2f else 1.6f) + if (score.ottava) OTTAVA_ROOM else 0f
         val gap = max(5.5f, (staffs[0].maxY - 4f).coerceAtLeast(0f) + (-staffs[1].minY).coerceAtLeast(0f) + 1.6f)
         val y1 = top + above
         val y2 = y1 + 4f + gap
@@ -238,7 +238,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
             var x = x0 + 0.6f
             marks += when (clef) {
                 Clef.BASS -> Mark.Glyph(Smufl.F_CLEF, x, sy + 1)
-                Clef.TREBLE -> Mark.Glyph(Smufl.G_CLEF, x, sy + 3)
+                Clef.TREBLE, Clef.TREBLE_8VA -> Mark.Glyph(Smufl.G_CLEF, x, sy + 3)
                 Clef.TREBLE_8VB -> Mark.Glyph(Smufl.G_CLEF_8VB, x, sy + 3)
             }
             x += 3f
@@ -258,7 +258,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
             }
         }
         if (firstIndex == 0) {
-            val ty = y1 + min(-1.8f, staffs[0].minY - 0.8f)
+            val ty = y1 + min(-1.8f, staffs[0].minY - 0.8f) - if (score.ottava) OTTAVA_ROOM else 0f
             marks += Mark.Glyph(Smufl.MET_QUARTER, x0 + 0.6f, ty, 0.75f)
             val dot = ts.isCompound
             if (dot) marks += Mark.Glyph(Smufl.DOT, x0 + 1.9f, ty, 0.8f)
@@ -267,6 +267,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
         } else {
             marks += Mark.Text("${boxes[0].m.number}", x0, y1 - 1f, 1.4f, italic = true)
         }
+        if (score.ottava) marks += ottavaLine(barXs[0] + 0.5f, endX - 0.6f, y1 + min(-1.2f, staffs[0].minY - 0.6f), isLast)
         marks += staffs[0].marksAt(y1)
         marks += staffs[1].marksAt(y2)
         val rolls = staffs.map { it.rolls }
@@ -287,6 +288,15 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
             },
             listOf(y1, y2), score.clefs,
         )
+    }
+
+    /** "8va" and a dashed line over the whole system, closed with a hook where the music ends. */
+    private fun ottavaLine(from: Float, to: Float, y: Float, close: Boolean): List<Mark> = buildList {
+        add(Mark.Glyph(Smufl.OTTAVA_ALTA, from, y))
+        val top = y - 1.1f
+        var x = from + 3.5f
+        while (x < to) { add(Mark.Line(x, top, min(x + 0.8f, to), top, STAFF_LINE)); x += 1.4f }
+        if (close) add(Mark.Line(to, top, to, y, STAFF_LINE))
     }
 
     /** A roll sign on one staff; [tick] counts from the start of the piece. */
@@ -578,6 +588,7 @@ class ScoreLayout(private val score: Score, private val width: Float, private va
         private const val BAR_LINE = 0.16f
         /** Room for the wavy line of a rolled chord. */
         private const val ROLL_ADVANCE = 1.3f
+        private const val OTTAVA_ROOM = 2.2f
         // Treble-staff heights of the key signature's signs; the bass staff's are one space lower.
         private val SHARP_POSITIONS = floatArrayOf(0f, 1.5f, -0.5f, 1f, 2.5f, 0.5f, 2f)
         private val FLAT_POSITIONS = floatArrayOf(2f, 0.5f, 2.5f, 1f, 3f, 1.5f, 3.5f)
@@ -611,6 +622,7 @@ object Smufl {
     const val BRACE = 0xE000
     const val G_CLEF = 0xE050
     const val G_CLEF_8VB = 0xE052
+    const val OTTAVA_ALTA = 0xE511
     const val F_CLEF = 0xE062
     const val ACCENT_ABOVE = 0xE4A0
     const val ACCENT_BELOW = 0xE4A1

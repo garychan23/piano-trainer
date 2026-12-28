@@ -35,7 +35,7 @@ class RecordingJsonTest {
 
     @Test fun `every choice comes back as it was`() {
         val options = TranscribeOptions(
-            timeSignature = TimeSignature(12, 8), markedBpm = 133.5, lowerClef = Clef.TREBLE, findAccents = false, findRolls = false,
+            timeSignature = TimeSignature(12, 8), markedBpm = 133.5, lowerClef = Clef.TREBLE, ottava = true, findAccents = false, findRolls = false,
             hands = mapOf(1 to Hand.LEFT), removed = setOf(0),
             edits = mapOf(0 to NoteEdit(pitch = 61, shift = -6), 1 to NoteEdit(ticks = 36, accent = AccentChoice.STRONG, roll = RollChoice.DOWN)),
             added = listOf(AddedNote(AddedNote.FIRST_ID, 1, 12, 24, 67, Hand.RIGHT, 72)),
@@ -49,7 +49,7 @@ class RecordingJsonTest {
         val file = dir.root.listFiles()!!.single()
         val o = JSONObject(file.readText())
         val inner = o.optJSONObject("options") ?: o
-        listOf("markedBpm", "lowerClef", "findAccents", "findRolls", "edits", "added").forEach(inner::remove)
+        listOf("markedBpm", "lowerClef", "ottava", "findAccents", "findRolls", "edits", "added").forEach(inner::remove)
         file.writeText(o.toString())
         assertEquals(take to TranscribeOptions(), RecordingJson.read(dir.root))
     }

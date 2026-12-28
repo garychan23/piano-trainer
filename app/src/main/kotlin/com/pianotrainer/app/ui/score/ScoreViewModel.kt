@@ -25,6 +25,7 @@ import com.pianotrainer.transcribe.TPQ
 import com.pianotrainer.transcribe.TranscribeOptions
 import com.pianotrainer.transcribe.Transcriber
 import com.pianotrainer.transcribe.add
+import com.pianotrainer.transcribe.beatTicks
 import com.pianotrainer.transcribe.corrected
 import com.pianotrainer.transcribe.edit
 import kotlinx.coroutines.Dispatchers
@@ -119,11 +120,11 @@ class ScoreViewModel(app: Application) : AndroidViewModel(app) {
         _options.value.edits[id]?.pitch?.takeIf { it != before }?.let(::preview)
     }
 
-    /** Moves a note by one step of the grid; [direction] is -1 or 1. */
-    fun moveNote(id: Int, direction: Int) {
+    /** Moves a note by a whole beat or one step of the grid; [direction] is -1 or 1. */
+    fun moveNote(id: Int, direction: Int, wholeBeat: Boolean = false) {
         val s = _score.value ?: return
         val place = s.places[id] ?: return
-        val step = direction * if (s.eventOf(id)?.value?.triplet == true) TPQ / 3 else TPQ / 4
+        val step = direction * if (wholeBeat) s.timeSignature.beatTicks else if (s.eventOf(id)?.value?.triplet == true) TPQ / 3 else TPQ / 4
         if (place.tick + step >= 0) editNote(id) { it.copy(shift = it.shift + step) }
     }
 

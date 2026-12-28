@@ -409,9 +409,25 @@ class TranscriberTest {
         }
     }
 
+    @Test fun anEightVaLineWritesTheUpperStaffAnOctaveLower() {
+        val t = take(Triple(96, 0.0, 4.0), Triple(48, 0.0, 4.0))
+        val plain = Transcriber.transcribe(t, "t", TranscribeOptions())
+        val s = Transcriber.transcribe(t, "t", TranscribeOptions(ottava = true))
+        val xml = MusicXmlWriter.write(s)
+        assertTrue(xml.contains("<octave-shift type=\"down\"") && xml.contains("<octave-shift type=\"stop\""))
+        assertEquals(setOf(48, 96), SongImporter.import("x.musicxml", xml.toByteArray()).notes.map { it.pitch }.toSet())
+        // C7 needs ledger lines without the line; with it, it sits seven steps lower.
+        fun height(x: Score) = ScoreLayout(x, 60f).layOut().systems[0].let { sys -> sys.notes.first { it.pitch == 48 }.y - sys.notes.first { it.pitch == 96 }.y }
+        assertTrue(height(plain) > height(s))
+        assertTrue(ScoreLayout(s, 60f).layOut().systems[0].marks.any { it is Mark.Glyph && it.code == Smufl.OTTAVA_ALTA })
+        for (n in ScoreLayout(s, 60f).layOut().systems[0].notes.filter { it.pitch == 96 }) {
+            assertEquals(7 * 7, ScoreLayout(s, 60f).layOut().systems[0].placeAt(n.x, n.y, 12)!!.diatonic)
+        }
+    }
+
     @Test fun tappingTheStaffFindsTheRightPlace() {
-        for (clef in Clef.entries) {
-            val left = when (clef) { Clef.BASS -> 48; Clef.TREBLE -> 67; Clef.TREBLE_8VB -> 55 }
+        for (clef in Clef.entries - Clef.TREBLE_8VA) {
+            val left = when (clef) { Clef.BASS -> 48; Clef.TREBLE -> 67; else -> 55 }
             val t = take(*(0 until 8).flatMap { listOf(Triple(72 + it, it.toDouble(), 1.0), Triple(left + it % 3, it.toDouble(), 1.0)) }.toTypedArray())
             val s = Transcriber.transcribe(t, "t", TranscribeOptions(splitAt = 71, lowerClef = clef))
             for (sys in ScoreLayout(s, 60f).layOut().systems) for (n in sys.notes) {

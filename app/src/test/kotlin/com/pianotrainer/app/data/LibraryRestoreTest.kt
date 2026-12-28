@@ -81,6 +81,24 @@ class LibraryRestoreTest {
         assertNull(songsDir.listFiles()!!.firstOrNull { it.name == ".restore" })
     }
 
+    @Test fun `a MusicXML song can be edited, and its edits are backed up and deleted with it`() = runBlocking {
+        val old = freshPhone()
+        val score = context.assets.open("songs/" + context.assets.list("songs")!!.first { it.endsWith(".musicxml") }).use { it.readBytes() }
+        val id = old.import(file("tune.musicxml", score)).single()
+        val data = old.loadOmr(id)
+        val first = ScoreCorrections.notesOf(data.recognised, 0).first()
+        old.saveCorrections(data, ScoreCorrections().moveNote(data.recognised, 0, first, 1.0)!!.corrections)
+        val edited = old.load(old.get(id)!!)
+        assertNotEquals(data.recognised.notes, edited.notes)
+        val backup = file("edited.zip", ByteArrayOutputStream().also { old.writeArchive(it) }.toByteArray())
+
+        val new = freshPhone()
+        val restored = new.get(new.import(backup).single())!!
+        assertEquals(edited, new.load(restored))
+        new.delete(restored)
+        assertEquals(emptyList<File>(), songsDir.listFiles()!!.toList())
+    }
+
     /** Set LIBRARY_PACK to the converter's "Piano Trainer library.zip" to try this with real songs. */
     @Test fun `a real library survives the round trip`() = runBlocking {
         val pack = System.getenv("LIBRARY_PACK") ?: return@runBlocking

@@ -85,6 +85,12 @@ practice game. This is milestone 1: music model, MusicXML/MIDI import, falling-n
 - **Lower staff clef** per recording (bass, treble, treble an octave lower), **12/8 time**, and **tempos you can type**.
 - **Rolled chords and accents** are read from imported scores, found in recordings, played and drawn.
 
+## What 0.9.1 adds
+- Fixes a crash when Android hands over the Bluetooth piano before it knows its ports.
+- **8va** for the upper staff of a recording: written an octave lower, sounding the same.
+- **Move a note by a whole beat**, in recordings and imported songs, also across bar lines.
+- MusicXML and MIDI imports can be edited too, not only songs from PDFs.
+
 ## Project layout
 | Module | What it holds |
 |---|---|

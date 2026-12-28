@@ -35,6 +35,8 @@ object MusicXmlWriter {
             else "<beat-unit>quarter</beat-unit>" to score.quarterBpm
             append("<direction placement=\"above\"><direction-type><metronome>$unit<per-minute>${perMinute.roundToInt()}</per-minute></metronome></direction-type>")
             append("<staff>1</staff><sound tempo=\"${score.quarterBpm}\"/></direction>\n")
+            // Pitches in MusicXML are as they sound, so "down" is what's done to the written notes.
+            if (score.ottava) append("<direction placement=\"above\"><direction-type><octave-shift type=\"down\" size=\"8\"/></direction-type><staff>1</staff></direction>\n")
         }
         var wroteOne = false
         m.staves.forEachIndexed { staff, lines ->
@@ -44,6 +46,7 @@ object MusicXmlWriter {
                 voice(line, staff + 1, twoVoices = lines.size > 1)
             }
         }
+        if (last && score.ottava) append("<direction><direction-type><octave-shift type=\"stop\" size=\"8\"/></direction-type><staff>1</staff></direction>\n")
         if (last) append("<barline location=\"right\"><bar-style>light-heavy</bar-style></barline>\n")
         append("</measure>\n")
     }

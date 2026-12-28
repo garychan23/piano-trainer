@@ -90,6 +90,8 @@ enum class Clef(
     TREBLE(4 * 7 + 2, 'G', 2),                     // E4
     /** A treble clef with a small 8 below it: notes sound an octave lower than they look. */
     TREBLE_8VB(3 * 7 + 2, 'G', 2, octaveChange = -1),
+    /** A treble clef under an 8va line: notes sound an octave higher than they look. For the upper staff. */
+    TREBLE_8VA(5 * 7 + 2, 'G', 2),
 }
 
 /** Where a note ended up on the page, by [ScoreNote.sourceId], for editing it. */
@@ -117,9 +119,11 @@ data class Score(
     /** The tempo it was really played at, when [quarterBpm] has been set to something else. */
     val playedBpm: Double = quarterBpm,
     val places: Map<Int, NotePlace> = emptyMap(),
+    /** The upper staff is written an octave lower, under an 8va line. */
+    val ottava: Boolean = false,
 ) {
     /** The upper staff is always in treble clef. */
-    val clefs: List<Clef> get() = listOf(Clef.TREBLE, lowerClef)
+    val clefs: List<Clef> get() = listOf(if (ottava) Clef.TREBLE_8VA else Clef.TREBLE, lowerClef)
 
     /** The printed chord a note belongs to, and which bar it is in; null when it isn't on the page. */
     fun eventOf(sourceId: Int): ScoreEvent? =

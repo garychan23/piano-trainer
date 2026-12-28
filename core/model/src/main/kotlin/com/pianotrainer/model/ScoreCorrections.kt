@@ -38,6 +38,27 @@ data class ScoreCorrections(
     fun withMeasure(writtenIndex: Int, notes: List<EditedNote>) =
         copy(measures = measures + (writtenIndex to notes.sortedWith(NOTE_ORDER)), reviewed = reviewed + writtenIndex)
 
+    /** Where a moved note ended up. */
+    data class Moved(val corrections: ScoreCorrections, val measure: Int, val note: EditedNote)
+
+    /**
+     * Moves [note] of written measure [from] by [beats], into a neighbouring bar if it passes the bar line.
+     * Null when there is no bar there. Only the bar the note came from counts as checked.
+     */
+    fun moveNote(song: Song, from: Int, note: EditedNote, beats: Double): Moved? {
+        fun length(w: Int) = song.measures.firstOrNull { it.writtenIndex == w }?.durationBeats
+        var to = from
+        var offset = note.offsetBeats + beats
+        while (offset < -1e-6) { to--; offset += length(to) ?: return null }
+        while (offset >= (length(to) ?: return null) - 1e-6) { offset -= length(to)!!; to++ }
+        val moved = note.copy(offsetBeats = offset.coerceAtLeast(0.0))
+        val source = (measures[from] ?: notesOf(song, from)).toMutableList()
+        if (!source.remove(note)) return null
+        val next = if (to == from) withMeasure(from, source + moved)
+        else withMeasure(from, source).withMeasure(to, (measures[to] ?: notesOf(song, to)) + moved)
+        return Moved(next.copy(reviewed = reviewed + from), to, moved)
+    }
+
     fun withoutMeasure(writtenIndex: Int) = copy(measures = measures - writtenIndex)
 
     fun markReviewed(writtenIndex: Int, done: Boolean = true) =

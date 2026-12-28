@@ -47,6 +47,7 @@ object RecordingJson {
             put("removed", JSONArray(options.removed.sorted()))
             options.markedBpm?.let { put("markedBpm", it) }
             put("lowerClef", options.lowerClef.name)
+            put("ottava", options.ottava)
             put("findAccents", options.findAccents)
             put("findRolls", options.findRolls)
             put("edits", JSONObject().apply { options.edits.forEach { (id, e) -> put(id.toString(), write(e)) } })
@@ -78,6 +79,7 @@ object RecordingJson {
             // The rest came with version 0.9, so older recordings don't have it.
             markedBpm = if (o.has("markedBpm")) o.getDouble("markedBpm") else null,
             lowerClef = Clef.entries.firstOrNull { it.name == o.optString("lowerClef") } ?: Clef.BASS,
+            ottava = o.optBoolean("ottava"),
             findAccents = o.optBoolean("findAccents", true),
             findRolls = o.optBoolean("findRolls", true),
             edits = o.optJSONObject("edits")?.let { e -> e.keys().asSequence().associate { it.toInt() to readEdit(e.getJSONObject(it)) } } ?: emptyMap(),

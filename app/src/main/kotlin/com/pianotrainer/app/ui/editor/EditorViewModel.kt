@@ -58,6 +58,8 @@ data class EditorState(
     val bpm: Double,
     val canUndo: Boolean,
     val toCheck: Int,
+    /** False for songs that didn't come from a PDF, which have no page to show. */
+    val hasScan: Boolean,
 )
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
@@ -134,6 +136,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             bpm = corrections.startBpm ?: d.recognised.tempos.minByOrNull { it.beat }?.bpm ?: Song.DEFAULT_BPM,
             canUndo = undo.isNotEmpty(),
             toCheck = d.layout.measures.indices.count { d.layout.isLow(it) && it !in corrections.reviewed },
+            hasScan = d.layout.pages.isNotEmpty(),
         )
     }
 
@@ -194,6 +197,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         notes[i] = new
         setNotes(notes, new)
         if (new.pitch != old.pitch) preview(new.pitch)
+    }
+
+    /** Moves the selected note earlier or later. Past the bar line it goes to the next bar, and the editor follows it. */
+    fun moveSelected(beats: Double) {
+        val d = data ?: return
+        val note = selected?.let(notesOf(current)::getOrNull) ?: return
+        val moved = corrections.moveNote(d.recognised, current, note, beats) ?: return
+        val crossed = moved.measure != current
+        if (crossed) { stopPlayback(); current = moved.measure }
+        selected = moved.corrections.measures.getValue(moved.measure).indexOfFirst { it === moved.note }.takeIf { it >= 0 }
+        change(moved.corrections)
+        if (crossed) loadCrop()
     }
 
     /** Changes the selected note and every note its hand strikes with it: accents and rolls belong to chords. */

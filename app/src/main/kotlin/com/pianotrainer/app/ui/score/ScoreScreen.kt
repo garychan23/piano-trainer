@@ -33,10 +33,13 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
@@ -96,6 +99,7 @@ import com.pianotrainer.app.ui.editor.accentLabel
 import com.pianotrainer.app.ui.editor.noteName
 import com.pianotrainer.app.ui.editor.rollLabel
 import com.pianotrainer.app.ui.record.TIME_SIGNATURES
+import com.pianotrainer.app.ui.theme.PianoColors
 import com.pianotrainer.model.Hand
 import com.pianotrainer.model.Pitch
 import com.pianotrainer.transcribe.Clef
@@ -108,6 +112,7 @@ import com.pianotrainer.transcribe.Score
 import com.pianotrainer.transcribe.ScoreLayout
 import com.pianotrainer.transcribe.TPQ
 import com.pianotrainer.transcribe.TranscribeOptions
+import com.pianotrainer.transcribe.beatTicks
 import com.pianotrainer.transcribe.isCompound
 import com.pianotrainer.transcribe.withBeatScaled
 import kotlinx.coroutines.Dispatchers
@@ -323,14 +328,19 @@ private fun NotePanel(id: Int, place: NotePlace, score: Score, vm: ScoreViewMode
     fun pitch(p: Int) { if (p in Pitch.A0..Pitch.C8) vm.editNote(id) { it.copy(pitch = p) } }
     Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         PanelRow {
-            Text(noteName(place.pitch, flats), Modifier.width(44.dp), style = MaterialTheme.typography.titleMedium)
+            Column(Modifier.width(52.dp)) {
+                Text(noteName(place.pitch, flats), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text("beat ${beatOf(score, place.tick)}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            }
+            ArrowBtn(Icons.Default.KeyboardDoubleArrowLeft, "A beat earlier") { vm.moveNote(id, -1, wholeBeat = true) }
+            ArrowBtn(Icons.Default.KeyboardArrowLeft, "Slightly earlier") { vm.moveNote(id, -1) }
+            ArrowBtn(Icons.Default.KeyboardArrowRight, "Slightly later") { vm.moveNote(id, 1) }
+            ArrowBtn(Icons.Default.KeyboardDoubleArrowRight, "A beat later") { vm.moveNote(id, 1, wholeBeat = true) }
             ArrowBtn(Icons.Default.ArrowUpward, "Up a semitone") { pitch(place.pitch + 1) }
             ArrowBtn(Icons.Default.ArrowDownward, "Down a semitone") { pitch(place.pitch - 1) }
-            ArrowBtn(Icons.Default.KeyboardArrowLeft, "Earlier") { vm.moveNote(id, -1) }
-            ArrowBtn(Icons.Default.KeyboardArrowRight, "Later") { vm.moveNote(id, 1) }
-            ArrowBtn(Icons.Default.KeyboardDoubleArrowUp, "Up an octave") { pitch(place.pitch + 12) }
-            ArrowBtn(Icons.Default.KeyboardDoubleArrowDown, "Down an octave") { pitch(place.pitch - 12) }
-            TextButton(onClick = onClose) { Text("Done") }
+            IconButton(onClick = { onDeleted(); vm.change { it.copy(removed = it.removed + id) } }, Modifier.size(40.dp)) {
+                Icon(Icons.Default.Delete, "Remove note", tint = PianoColors.Miss)
+            }
         }
         // Small crushed notes have no length of their own.
         if (place.ticks > 0) PanelRow {
@@ -345,10 +355,18 @@ private fun NotePanel(id: Int, place: NotePlace, score: Score, vm: ScoreViewMode
                 FilterChip(event.accent != null, { vm.nextAccent(id) }, { Text(accentLabel(event.accent)) })
                 if (vm.canRoll(id)) FilterChip(event.roll != null, { vm.nextRoll(id) }, { Text(rollLabel(event.roll)) })
             }
-            TextButton(onClick = { onDeleted(); vm.change { it.copy(removed = it.removed + id) } }) { Text("Delete") }
+            TextButton(onClick = onClose) { Text("Done") }
+            ArrowBtn(Icons.Default.KeyboardDoubleArrowUp, "Up an octave") { pitch(place.pitch + 12) }
+            ArrowBtn(Icons.Default.KeyboardDoubleArrowDown, "Down an octave") { pitch(place.pitch - 12) }
             NoteNameField("F#4", "Set", flats, ::pitch)
         }
     }
+}
+
+/** The beat of its bar that [tick] falls on, counted from 1. */
+private fun beatOf(score: Score, tick: Int): String {
+    val start = score.measures.lastOrNull { it.start <= tick }?.start ?: 0
+    return "%.2f".format((tick - start).toDouble() / score.timeSignature.beatTicks + 1).trimEnd('0').trimEnd('.', ',')
 }
 
 /** Shown while taps on the staff add notes. The last one can be put right straight away. */
@@ -395,6 +413,10 @@ private fun AdjustPanel(score: Score, o: TranscribeOptions, hasClick: Boolean, c
                 (if (hasClick) "" else "If every note looks twice too long or too short, use Half or Double instead."),
             { typing = false },
         ) { bpm -> typing = false; change { it.copy(markedBpm = bpm * beat) } }
+        Setting("Upper staff") {
+            Chip("As it sounds", !o.ottava) { change { it.copy(ottava = false) } }
+            Chip("8va (written an octave lower)", o.ottava) { change { it.copy(ottava = true) } }
+        }
         Setting("Lower staff") {
             listOf(Clef.BASS to "Bass clef", Clef.TREBLE to "Treble clef", Clef.TREBLE_8VB to "Treble, 8 lower").forEach { (c, label) ->
                 Chip(label, o.lowerClef == c) { change { it.copy(lowerClef = c) } }

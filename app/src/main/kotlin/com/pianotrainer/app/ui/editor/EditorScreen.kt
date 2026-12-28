@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowLeft
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowRight
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.PlayArrow
@@ -116,6 +118,7 @@ import com.pianotrainer.model.Hand
 import com.pianotrainer.model.Measure
 import com.pianotrainer.model.Pitch
 import com.pianotrainer.model.Roll
+import com.pianotrainer.transcribe.isCompound
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -154,7 +157,7 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
                             style = MaterialTheme.typography.titleMedium)
                         state?.let {
                             Text(
-                                if (it.toCheck > 0) "${it.toCheck} bars to check · saves automatically" else "All checked · saves automatically",
+                                if (!it.hasScan) "Saves automatically" else if (it.toCheck > 0) "${it.toCheck} bars to check · saves automatically" else "All checked · saves automatically",
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -186,7 +189,7 @@ fun EditorScreen(songId: Long, onBack: () -> Unit, vm: EditorViewModel = viewMod
                 }
                 // The two pictures share the screen (about three quarters of it); the controls below stay compact.
                 // 1. The original sheet music.
-                ScanView(crop, s.current, keyLabel(s.measure), Modifier.weight(0.42f).fillMaxWidth())
+                if (s.hasScan) ScanView(crop, s.current, keyLabel(s.measure), Modifier.weight(0.42f).fillMaxWidth())
                 MeasureInfo(s)
                 // 2. The recognised notes.
                 PianoRoll(
@@ -531,6 +534,8 @@ private fun NoteTools(
 ) {
     val sel = s.selected?.let { s.notes.getOrNull(it) }
     val flats = (s.measure?.keySignature?.fifths ?: 0) < 0
+    // One beat as counted: a dotted quarter in 6/8 or 12/8.
+    val beat = s.measure?.timeSignature?.let { if (it.isCompound) 1.5 else 4.0 / it.denominator } ?: 1.0
     val hint = @Composable { text: String ->
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
@@ -558,26 +563,28 @@ private fun NoteTools(
                         Text(noteName(sel.pitch, flats), fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text("beat ${beatLabel(sel.offsetBeats)}", style = MaterialTheme.typography.bodySmall, maxLines = 1)
                     }
+                    // In one line on the phone: when, how high, and gone.
+                    ArrowBtn(Icons.Default.KeyboardDoubleArrowLeft, "A beat earlier") { vm.moveSelected(-beat) }
+                    ArrowBtn(Icons.Default.KeyboardArrowLeft, "Slightly earlier") { vm.moveSelected(-GRID) }
+                    ArrowBtn(Icons.Default.KeyboardArrowRight, "Slightly later") { vm.moveSelected(GRID) }
+                    ArrowBtn(Icons.Default.KeyboardDoubleArrowRight, "A beat later") { vm.moveSelected(beat) }
                     ArrowBtn(Icons.Default.ArrowUpward, "Up a semitone") { vm.updateSelected { it.copy(pitch = it.pitch + 1) } }
                     ArrowBtn(Icons.Default.ArrowDownward, "Down a semitone") { vm.updateSelected { it.copy(pitch = it.pitch - 1) } }
-                    ArrowBtn(Icons.Default.KeyboardArrowLeft, "Earlier") { vm.updateSelected { it.copy(offsetBeats = it.offsetBeats - GRID) } }
-                    ArrowBtn(Icons.Default.KeyboardArrowRight, "Later") { vm.updateSelected { it.copy(offsetBeats = it.offsetBeats + GRID) } }
-                    ArrowBtn(Icons.Default.KeyboardDoubleArrowUp, "Up an octave") { vm.updateSelected { it.copy(pitch = it.pitch + 12) } }
-                    ArrowBtn(Icons.Default.KeyboardDoubleArrowDown, "Down an octave") { vm.updateSelected { it.copy(pitch = it.pitch - 12) } }
-                    TextButton(onClick = { vm.updateSelected { it.copy(hand = if (it.hand == Hand.RIGHT) Hand.LEFT else Hand.RIGHT) } },
-                        modifier = Modifier.width(112.dp)) {
-                        Text(if (sel.hand == Hand.RIGHT) "Right hand ⇄" else "Left hand ⇄", maxLines = 1)
-                    }
-                    IconButton(onClick = vm::deleteSelected) { Icon(Icons.Default.Delete, "Remove note", tint = PianoColors.Miss) }
+                    IconButton(onClick = vm::deleteSelected, Modifier.size(40.dp)) { Icon(Icons.Default.Delete, "Remove note", tint = PianoColors.Miss) }
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    NoteNameField("F#4", "Set", flats) { p -> vm.updateSelected { it.copy(pitch = p) } }
                     LengthRow(sel.durationBeats) { len -> vm.updateSelected { it.copy(durationBeats = len) } }
                     FilterChip(sel.accent != null, vm::nextAccent, { Text(accentLabel(sel.accent)) })
                     if (s.notes.count { it.hand == sel.hand && it.offsetBeats == sel.offsetBeats } > 1 || sel.roll != null) {
                         FilterChip(sel.roll != null, vm::nextRoll, { Text(rollLabel(sel.roll)) })
                     }
+                    TextButton(onClick = { vm.updateSelected { it.copy(hand = if (it.hand == Hand.RIGHT) Hand.LEFT else Hand.RIGHT) } }) {
+                        Text(if (sel.hand == Hand.RIGHT) "Right hand ⇄" else "Left hand ⇄", maxLines = 1)
+                    }
+                    ArrowBtn(Icons.Default.KeyboardDoubleArrowUp, "Up an octave") { vm.updateSelected { it.copy(pitch = it.pitch + 12) } }
+                    ArrowBtn(Icons.Default.KeyboardDoubleArrowDown, "Down an octave") { vm.updateSelected { it.copy(pitch = it.pitch - 12) } }
+                    NoteNameField("F#4", "Set", flats) { p -> vm.updateSelected { it.copy(pitch = p) } }
                 }
             }
             else -> {
@@ -608,7 +615,7 @@ private fun MeasureInfo(s: EditorState) {
         Box(Modifier.size(10.dp).background(confidenceColor(conf, s.lowThreshold), RoundedCornerShape(5.dp)))
         Spacer(Modifier.width(6.dp))
         Text(
-            "Bar ${box?.number ?: s.current + 1} · ${(conf * 100).roundToInt()}% sure$status" +
+            "Bar ${box?.number ?: s.current + 1}" + (if (box == null) "" else " · ${(conf * 100).roundToInt()}% sure") + status +
                 (if (reasons.isEmpty()) "" else " · " + reasons.joinToString("; ")),
             style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )

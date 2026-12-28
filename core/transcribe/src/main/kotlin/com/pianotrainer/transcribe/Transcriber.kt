@@ -28,6 +28,8 @@ data class TranscribeOptions(
     /** The tempo to print and play at, in quarter notes per minute, whatever it was played at. */
     val markedBpm: Double? = null,
     val lowerClef: Clef = Clef.BASS,
+    /** Write the upper staff an octave lower, under an 8va line. It sounds the same. */
+    val ottava: Boolean = false,
     /** Write accents on notes struck clearly harder than those around them. */
     val findAccents: Boolean = true,
     /** Write quickly spread chords as rolled chords. */
@@ -52,7 +54,7 @@ object Transcriber {
         if (notes.isEmpty()) {
             val ts = clickOrChosen ?: TimeSignature.COMMON
             val played = click?.quarterBpm ?: options.quarterBpm ?: 100.0
-            return Score(title, composer, options.markedBpm ?: played, fifths, ts, listOf(emptyMeasure(ts)), options.lowerClef, played)
+            return Score(title, composer, options.markedBpm ?: played, fifths, ts, listOf(emptyMeasure(ts)), options.lowerClef, played, ottava = options.ottava)
         }
         val chords = RhythmFinder.chords(notes, options.findRolls)
         val compound = clickOrChosen?.isCompound == true
@@ -85,7 +87,7 @@ object Transcriber {
         }
         val places = HashMap<Int, NotePlace>()
         val placed = place(chords, rhythm, hands, take.pedals, options, inserted, places)
-        if (placed.isEmpty()) return Score(title, composer, options.markedBpm ?: rhythm.quarterBpm, fifths, ts, listOf(emptyMeasure(ts)), options.lowerClef, rhythm.quarterBpm)
+        if (placed.isEmpty()) return Score(title, composer, options.markedBpm ?: rhythm.quarterBpm, fifths, ts, listOf(emptyMeasure(ts)), options.lowerClef, rhythm.quarterBpm, ottava = options.ottava)
         var end = placed.maxOf { it.end }
         val barTicks = ts.measureTicks
         end = if (end <= pickupTicks) pickupTicks else pickupTicks + (end - pickupTicks + barTicks - 1) / barTicks * barTicks
@@ -117,7 +119,7 @@ object Transcriber {
         }
         // Round what people count: the beat, which is a dotted quarter in 6/8 or 12/8.
         val played = (rhythm.quarterBpm / quartersPerBeat).roundToInt() * quartersPerBeat
-        return Score(title, composer, options.markedBpm ?: played, fifths, ts, measures, options.lowerClef, played, places)
+        return Score(title, composer, options.markedBpm ?: played, fifths, ts, measures, options.lowerClef, played, places, options.ottava)
     }
 
     private fun emptyMeasure(ts: TimeSignature): ScoreMeasure {
